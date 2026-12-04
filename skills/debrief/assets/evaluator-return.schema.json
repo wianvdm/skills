@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "debrief requirement evaluator return",
+  "description": "Fields of the RETURN block in subagents/requirement-evaluator.md, one key per line label, in evaluate and refute mode. Checked by scripts/parse-return.mjs. RISK flag names are checked against the preset by the conductor.",
+  "type": "object",
+  "required": ["return", "req", "assertion", "status", "confidence", "evidence", "gap", "limits", "risk"],
+  "additionalProperties": false,
+  "properties": {
+    "return": {
+      "enum": ["complete", "needs_input", "blocked"],
+      "description": "Worker contract, distinct from the requirement status"
+    },
+    "req": { "type": "string", "pattern": "^R[0-9]+$" },
+    "assertion": { "type": "string", "minLength": 1, "description": "The obligation as a testable sentence" },
+    "status": { "enum": ["built", "partial", "not-built", "contradicted", "unverifiable", "not-applicable"] },
+    "confidence": {
+      "type": "string",
+      "pattern": "^(high \\((8[5-9]|9[0-9])%\\)|medium \\(([6-7][0-9]|8[0-4])%\\)|low \\(([1-9]|[1-5][0-9])%\\))$",
+      "description": "Verb plus percentage inside the verb's band; 100% is never valid"
+    },
+    "evidence": {
+      "type": "string",
+      "minLength": 1,
+      "description": "What was run or traced, with the decisive file:line refs, grep output or query result"
+    },
+    "gap": { "type": "string", "description": "What is missing or contradicted, or \"none\"" },
+    "limits": { "type": "string", "description": "What could not be executed or verified, observations, or \"none\"" },
+    "risk": {
+      "type": "string",
+      "pattern": "^(none|[a-z][a-z0-9-]*(, [a-z][a-z0-9-]*)*)$",
+      "description": "Comma-separated preset risk flag names, or \"none\""
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "status": { "const": "contradicted" } } },
+      "then": { "properties": { "gap": { "not": { "const": "none" } } } }
+    },
+    {
+      "if": { "properties": { "return": { "const": "blocked" } } },
+      "then": { "properties": { "status": { "const": "unverifiable" } } }
+    }
+  ]
+}

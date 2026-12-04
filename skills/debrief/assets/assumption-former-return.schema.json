@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "debrief assumption former return",
+  "description": "Fields of the return in subagents/assumption-former.md. One object per run: the worker-contract line, the assumption blocks, and COVERAGE. Checked by scripts/parse-return.mjs.",
+  "type": "object",
+  "required": ["return", "assumptions", "coverage"],
+  "additionalProperties": false,
+  "properties": {
+    "return": { "enum": ["complete", "needs_input", "blocked"] },
+    "assumptions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["assumption", "text", "basis", "evidence", "spans", "proposed_status", "divergence", "test_run", "settled_by"],
+        "additionalProperties": false,
+        "properties": {
+          "assumption": { "type": "string", "pattern": "^(A[0-9]+|NEW)$" },
+          "text": { "type": "string", "minLength": 1, "description": "The reading picked, stated so it could be wrong" },
+          "basis": { "type": "string", "minLength": 1 },
+          "evidence": { "type": "string", "description": "file:line refs, doc paths, source citations, or \"none\"" },
+          "spans": { "type": "array", "minItems": 1, "items": { "type": "string", "pattern": "^R[0-9]+$" } },
+          "proposed_status": { "enum": ["holds", "challenged", "inconclusive", "unresolved"] },
+          "divergence": {
+            "type": "string",
+            "minLength": 1,
+            "description": "What gets built differently under the opposite reading. If nothing, it is not an assumption"
+          },
+          "test_run": { "type": "string", "description": "The check run to support the proposed status, or \"none\"" },
+          "settled_by": { "type": "string", "minLength": 1 }
+        },
+        "if": { "properties": { "proposed_status": { "const": "holds" } } },
+        "then": { "properties": { "test_run": { "not": { "const": "none" } } } }
+      }
+    },
+    "coverage": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Requirement ids with no assumption, and why they need none. Never optional"
+    }
+  }
+}

@@ -1,0 +1,7 @@
+[
+  {
+    "provider": "provider",
+    "modelPrefix": "model-",
+    "preset": "example"
+  }
+]

@@ -1,0 +1,47 @@
+{
+  "id": "t3",
+  "priority": 100,
+  "identify": {
+    "clientNames": ["t3-code"],
+    "env": [
+      { "name": "CLAUDE_CODE_ENTRYPOINT", "equals": "t3-code" },
+      { "name": "T3CODE_THREAD_ID", "present": true }
+    ],
+    "tools": ["Agent", "delegate_task", "orchestrator_capabilities", "task_cancel"]
+  },
+  "session": {
+    "keyEnv": "T3CODE_THREAD_ID",
+    "toolTimeoutMs": null,
+    "waitBudgetMs": 30000
+  },
+  "dispatch": {
+    "selection": "Use Agent only in the foreground for same-provider children with no extra settings; use delegate_task for background children and all other cases.",
+    "paths": [
+      {
+        "tool": "Agent",
+        "when": "The child uses the parent provider, model settings need no overrides, and foreground dispatch with run_in_background:false is intended. Background children use delegate_task.",
+        "model": "Use the native Agent model parameter when exposed; otherwise inherit the parent model.",
+        "options": "Use no extra settings on this path.",
+        "isolation": "Use native Agent isolation when exposed; otherwise use delegate_task for a worktree.",
+        "stop": "Use native Agent cancellation when exposed.",
+        "continue": "Use native Agent continuation when exposed.",
+        "timeout": "Use native Agent dispatch timeout when exposed; otherwise disclose unenforced time limits."
+      },
+      {
+        "tool": "delegate_task",
+        "when": "The child needs another provider, model, options, or a separate checkout.",
+        "model": "Set target.providerInstanceId and target.model from orchestrator_capabilities.",
+        "options": "Set target.options from orchestrator_capabilities, including effort variants exposed as options.",
+        "isolation": "Set isolation:worktree for a separate checkout; otherwise use shared.",
+        "stop": "Call task_cancel with the taskId.",
+        "continue": "Send to the returned child thread with t3_thread_send when available; otherwise start a new dispatch.",
+        "timeout": "Set timeoutMs for wait mode; asynchronous dispatch has no enforced timeout."
+      }
+    ]
+  },
+  "report": {
+    "profile": "completion-only",
+    "wakeup": "completion"
+  },
+  "modelIdentity": "Read providers, models and options from orchestrator_capabilities and T3 harness metadata, never self-identification."
+}

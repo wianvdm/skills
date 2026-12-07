@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://local.orchestrate/schemas/delegation.schema.json",
+  "title": "Orchestrate delegation packet",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "role",
+    "goal",
+    "context",
+    "readable",
+    "writable",
+    "depends_on",
+    "contract",
+    "constraints",
+    "done_when",
+    "risk",
+    "difficulty",
+    "ambiguity",
+    "time"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_-]*$"
+    },
+    "role": {
+      "enum": ["RECON", "RUNNER", "UNIT", "FEATURE", "ARCH", "REVIEW", "JUDGE", "ADVISE", "ESCALATE"]
+    },
+    "goal": { "type": "string", "minLength": 1 },
+    "context": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["facts", "files", "prior_failures"],
+      "properties": {
+        "facts": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "files": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "prior_failures": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+      }
+    },
+    "readable": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+    "writable": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+    "depends_on": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },
+    "contract": { "type": "string", "minLength": 1 },
+    "constraints": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+    "done_when": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+    "risk": { "$ref": "#/$defs/assessment" },
+    "difficulty": { "$ref": "#/$defs/assessment" },
+    "ambiguity": { "enum": ["low", "medium", "high"] },
+    "time": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "expected_active_minutes",
+        "checkpoint_after_minutes",
+        "max_active_minutes",
+        "max_inactivity_minutes",
+        "max_attempts"
+      ],
+      "properties": {
+        "expected_active_minutes": { "type": "number", "exclusiveMinimum": 0 },
+        "checkpoint_after_minutes": { "type": "number", "exclusiveMinimum": 0 },
+        "max_active_minutes": { "type": "number", "exclusiveMinimum": 0 },
+        "max_inactivity_minutes": { "type": "number", "exclusiveMinimum": 0 },
+        "max_attempts": { "type": "integer", "minimum": 1, "maximum": 2 }
+      }
+    }
+  },
+  "$defs": {
+    "assessment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["level", "reason"],
+      "properties": {
+        "level": { "enum": ["low", "medium", "high"] },
+        "reason": { "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}

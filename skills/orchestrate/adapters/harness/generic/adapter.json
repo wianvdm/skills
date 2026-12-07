@@ -1,0 +1,34 @@
+{
+  "id": "generic",
+  "priority": 0,
+  "identify": {
+    "clientNames": [],
+    "env": [],
+    "tools": []
+  },
+  "session": {
+    "keyEnv": null,
+    "toolTimeoutMs": null,
+    "waitBudgetMs": 30000
+  },
+  "dispatch": {
+    "selection": "Use the host-native path when available; otherwise ask once for plan-only packets or abort.",
+    "paths": [
+      {
+        "tool": null,
+        "when": "Any host-native subagent tool is present.",
+        "model": "Use harness metadata and ask for an exact model ID when no model list is available.",
+        "options": "Translate only obvious host option names; otherwise ask.",
+        "isolation": "Use supported host isolation and ask when independence requires unknown support.",
+        "stop": "Use the host's native stop or cancel operation.",
+        "continue": "Use host continuation when supported; otherwise treat ADVICE_NEEDED as a failure.",
+        "timeout": "Pass the dispatch timeout when supported; otherwise disclose unenforced time limits."
+      }
+    ]
+  },
+  "report": {
+    "profile": "completion-only",
+    "wakeup": "completion"
+  },
+  "modelIdentity": "Read provider and model from harness metadata, never self-identification; omit unknown identity and ask when independence requires it."
+}

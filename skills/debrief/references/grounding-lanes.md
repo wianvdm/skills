@@ -2,7 +2,7 @@
 
 Run after lane 1 ([references/grounding.md](grounding.md)), cheapest first, stopping when the answer is decisive. For questions these lanes can't settle with one lookup (consumers of a state change, competing readings of a rule), use [recipes/](recipes/README.md).
 
-A lane the preset omits (`None.`) is skipped, and the skip is recorded as a limit on every row it would have settled: "build lane not available" or "data lane not available".
+A lane the merged profile leaves `None.` is skipped, and the skip is recorded as a limit on every row it would have settled: "build lane not available" or "data lane not available".
 
 ## Lane 2: resolve the named object
 

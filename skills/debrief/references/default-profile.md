@@ -1,6 +1,6 @@
-# default
+# base
 
-Built-in fallback for any repository no preset detects, and for runs with no presets directory. It is read at `references/default-profile.md` and hashed there. No project knowledge: grounding greps and reads.
+Built-in base when no preset resolves. It is read at `references/default-profile.md` and supplies every section a preset omits. Base-only runs hash that file; preset runs hash it with the selected preset. No project knowledge: grounding greps and reads.
 
 ## Detect
 

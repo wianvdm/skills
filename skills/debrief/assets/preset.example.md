@@ -1,6 +1,6 @@
 # example
 
-Annotated starting point for `presets/<name>.md`. Replace every `<placeholder>`, keep all twelve `##` headings in this order, and use `None.` for an empty section.
+Annotated starting point for `presets/<name>.md`. Replace every `<placeholder>` in sections you override. A preset may omit `##` sections; omitted sections fall back to the base in `references/default-profile.md`. Keep present sections in the order below and use `None.` for an empty override. Save the file as `default.md` in `presets/` to make it the default when no preset is named or detected.
 
 ## Detect
 

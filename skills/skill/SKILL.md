@@ -3,7 +3,7 @@ name: skill
 description: Use on '/skill', or when creating, reviewing, revising, or extending a skill.
 argument-hint: "[create|review|revise|extend] [skill or instructions] [perspective]"
 metadata:
-  version: "v1.0.0"
+  version: "v1.1.0"
 ---
 
 # Skill

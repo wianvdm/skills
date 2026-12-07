@@ -26,7 +26,7 @@ A run that dies keeps the previous `*_seen` keys, so the next run's delta is sti
 | `comment_ids_seen`, `attachment_ids_seen` | Detect new or replaced sources |
 | `repo_head_seen` | The commit grounding ran against; moves independently of the ticket |
 | `docs_refs_seen` | The ref each consulted docs-layer document was verified at. A moved ref makes every requirement that cited it stale |
-| `preset`, `preset_hash`, `tracker` | The profile the report was written under. A changed hash on delta or resume asks keep-or-fresh (`SKILL.md` Branches) |
+| `preset`, `preset_hash`, `tracker` | The profile the report was written under. Base-only runs hash `references/default-profile.md`; preset runs hash the base bytes followed by the selected preset bytes, using the first 12 hex of sha256. A changed hash on delta or resume asks keep-or-fresh (`SKILL.md` Branches). Older preset-run reports mismatch once under this algorithm and get the same ask; `state_schema` stays `4` |
 | `last_phase_complete`, `report_status` | Drive the resume branch. `partial` from the first write until phase 8, so `partial` on arrival means a run died. Resume at `last_phase_complete + 1` |
 | `parent_report` | A child's link to its parent's master page when one exists on disk. Phase 5 inherits a confirmed goal and its provenance from it. Never generate the parent to fill it |
 | `goal_status` | `confirmed`, `sourced` or `unconfirmed`. An unconfirmed goal caps readiness at Amber |

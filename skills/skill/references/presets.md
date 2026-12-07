@@ -6,13 +6,13 @@ Use presets for repeated variations of one goal and primary output. Use a refere
 
 Define in the target skill:
 
-- Exact preset-name matching and argument position.
-- Optional default selection when no preset is named.
+- Exact preset-name matching and argument position. A named preset wins.
+- Selection when no preset is named: skill-specific detection, if any, then `default.md` in `presets/` when it exists, then the base.
+- `default` names the user's default preset file, never the base. Resolution lines and stop messages call the built-in behavior `base`.
 - Inline instruction precedence and permitted overrides.
 - Unknown-name behavior: stop with available names or treat the token as instructions.
-- Self-contained presets with no implicit stacking or inheritance.
-
-Add composition only when repeated duplication proves it necessary.
+- Layering on the base: every base rule and section applies unless the preset explicitly overrides it. A preset never discards the base by existing.
+- Self-contained presets: no preset includes another; layering on the base is not stacking.
 
 ## Authority and artifacts
 
@@ -32,3 +32,7 @@ Check that every preset:
 - Defines cycle, completion, requested authority, and termination where relevant.
 - Avoids duplicated rules that can drift from the canonical contract.
 - Has a concrete consumer; remove speculative presets.
+- Resolves a named preset first, then skill-specific detection, if any, then `default.md` in `presets/` when present, then the base; never treats `default` as the base.
+- Calls the built-in behavior `base` in resolution lines and stop messages.
+- Layers on the base: every base rule and section applies unless the preset explicitly overrides it; the preset's existence never discards the base.
+- Stays self-contained among presets: no preset includes another.

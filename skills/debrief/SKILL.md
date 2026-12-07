@@ -3,7 +3,7 @@ name: debrief
 description: "Use on '/debrief', or before starting or resuming a ticket: a pasted ticket URL or id, or asking what task <n> needs, what is left on it, to explain or brief a ticket, or whether they are ready to start."
 argument-hint: "[preset] [fresh] [developer|stakeholder] <ticket URL | id>"
 metadata:
-  version: "v1.0.0"
+  version: "v1.1.0"
 ---
 
 # Debrief
@@ -14,20 +14,20 @@ Establish the end goal and what done looks like, confirm the pair, then work bac
 
 Arguments are leading words, consumed in this order, case-insensitive:
 
-1. **Preset:** when `presets/` exists, a word matching a filename in `presets/` (without `.md`) selects it. A named `default` with no matching preset file uses the built-in profile. Otherwise detect: read `git remote get-url origin`; each preset's Detect section lists substrings; the first preset, in filename order, with a substring occurring in the remote wins. With no `presets/` directory, no git, no remote or no match, read `references/default-profile.md` as preset `default`, source `default`.
+1. **Preset:** when `presets/` exists, a word matching a filename in `presets/` (without `.md`, case-insensitive) selects it; a named preset wins. Otherwise detect: read `git remote get-url origin`; each preset's Detect section lists substrings; the first preset, in filename order, with a substring occurring in the remote wins. With no named or detected preset, use `default.md` in `presets/` when it exists, source `default`. Otherwise read `references/default-profile.md` as `base`, source `base`.
 2. **`fresh`:** forces the new branch.
 3. **`developer` or `stakeholder`:** overrides the audience setting.
 4. **Ticket:** a URL, a numeric id, or an issue key (`ABC-123`). None: ask.
 
-A first word that is none of these: stop and list the preset names (only `default` when no `presets/` exists). Natural-language invocations carry no arguments: take the URL or id from the message and detect the preset.
+A first word that is none of these: stop, list the preset names, and say the base runs when none match. Natural-language invocations carry no arguments: take the URL or id from the message and resolve by detection, then the default preset file, then the base.
 
-Read the resolved preset or built-in profile in full. It must carry these twelve `##` headings in this order: Detect, Tracker, Secondary sources, Docs layer, Object map, Lanes, Risk flags, First-step conventions, Convention criteria, Glossary, Settings, Gotchas; and name a tracker that has a `references/trackers/<name>.md`. A preset or built-in profile that fails this: stop, read `references/presets.md`, and say what is malformed. Read `references/presets.md` otherwise only when authoring or editing a preset or tracker.
+Read `references/default-profile.md` in full as the base. It must carry these twelve `##` headings in this order, each present: Detect, Tracker, Secondary sources, Docs layer, Object map, Lanes, Risk flags, First-step conventions, Convention criteria, Glossary, Settings, Gotchas. When a preset is selected, read it in full and layer it over the base: each section present replaces that base section; each omitted section falls back to the base. Preset headings must be known and in the same order, but may be omitted. The merged result must carry all twelve and name a tracker that has a `references/trackers/<name>.md`. A base or merged result that fails this: stop, read `references/presets.md`, and say what is malformed. Read `references/presets.md` otherwise only when authoring or editing a preset or tracker.
 
-Record `preset`, `tracker` and `preset_hash`: the first 12 hex characters of the selected file's sha256 (`sha256sum <file> | cut -c1-12`; PowerShell `(Get-FileHash -Algorithm SHA256 <file>).Hash.Substring(0,12).ToLower()`). The built-in profile hashes `references/default-profile.md`. Presets are self-contained, never stack, and request no authority.
+Record `preset`, `tracker` and `preset_hash`. A base-only run hashes `references/default-profile.md`: `sha256sum references/default-profile.md | cut -c1-12`; PowerShell `(Get-FileHash -Algorithm SHA256 references/default-profile.md).Hash.Substring(0,12).ToLower()`. A preset run hashes the concatenation of the base bytes then the preset bytes: `cat references/default-profile.md presets/<name>.md | sha256sum | cut -c1-12`; use the PowerShell equivalent in `references/presets.md`. Presets are self-contained among themselves, never stack, and request no authority; layering on the base is not stacking.
 
 ### Settings
 
-Defaults below; the preset's Settings override them; arguments override the preset.
+Defaults below; the merged Settings override them; arguments override the merged Settings.
 
 | Setting | Default | Effect |
 |---|---|---|
@@ -41,7 +41,7 @@ Defaults below; the preset's Settings override them; arguments override the pres
 | `attachment_max_bytes` | `10000000` | Skip and flag larger attachments rather than downloading |
 | `data_lane` | `off` | Run the preset's Data lane (`references/grounding-lanes.md` lane 5) |
 
-Print one line before phase 1: `debrief: preset <name> (<named|detected|default>), tracker <name>, audience <word>`.
+Print one line before phase 1: `debrief: preset <name> (<named|detected|default|base>), tracker <name>, audience <word>`; a base-only run prints name `base`, source `base`.
 
 ## The sourced/proposed line
 

@@ -1,0 +1,50 @@
+{
+  "id": "U3",
+  "role": "UNIT",
+  "goal": "Implement pagination in the existing repository",
+  "context": {
+    "facts": [
+      "Repository methods return Result<T, RepositoryError>."
+    ],
+    "files": [
+      "src/repository.ts",
+      "src/contracts.ts",
+      "test/repository.test.ts"
+    ],
+    "prior_failures": []
+  },
+  "readable": [
+    "src/",
+    "test/"
+  ],
+  "writable": [
+    "src/repository.ts",
+    "test/repository.test.ts"
+  ],
+  "depends_on": [],
+  "contract": "Use ListOptions and Page<T> from src/contracts.ts without changing their public shape.",
+  "constraints": [
+    "Do not change the public repository interface.",
+    "Return BLOCKED if the required contract is absent."
+  ],
+  "done_when": [
+    "Existing repository tests pass.",
+    "An offset beyond the result set returns an empty page."
+  ],
+  "risk": {
+    "level": "medium",
+    "reason": "Changes shared repository behaviour."
+  },
+  "difficulty": {
+    "level": "medium",
+    "reason": "Established design with offset and empty-result edge cases."
+  },
+  "ambiguity": "low",
+  "time": {
+    "expected_active_minutes": 20,
+    "checkpoint_after_minutes": 5,
+    "max_active_minutes": 35,
+    "max_inactivity_minutes": 4,
+    "max_attempts": 2
+  }
+}

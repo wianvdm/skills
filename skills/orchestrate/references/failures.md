@@ -1,0 +1,15 @@
+# Failure handling
+
+Tools: use `mcp__orchestrate__release`, `acquire`, and `ledger`; without MCP, use `scripts/budget.mjs` and `scripts/supervise.mjs` (`references/budget.md`, `references/supervision.md`).
+
+| Condition | Action |
+| --- | --- |
+| Quota exhausted (pool), rate limit (429), or provider unavailable, including an alias whose model family is absent from the host model list | `reject` if the agent had not run (criteria: `ledger-events.md`), else `fail`; pass `at` as the host's refusal time. Tell the user; ask when no alias remains. Release with outcome `quota` or `rate_limit`, passing `until` when the error gives a reset time; release writes the trip. Quota trips clear at `until`, or the user runs `!budget <pool> untrip`. After a trip, acquire again. Unavailable provider or missing model family (no trip): release outcome `failed`, then acquire the ROLE with `not_models` containing the failed model. Never `check` before a dispatch. |
+| Child returns BLOCKED | Answer from context or ask the user, then rebrief; never an unattended research loop. |
+| Child returns ADVICE_NEEDED | Dispatch [ADVISE] under rules.md §2's pool invariant; with configured pools, use `not_models` containing the asker's model (for a reviewing asker, also the reviewed writer's) and `ttl_min` from the packet's or brief's time limit. Brief it with the asker's goal and contract, question, options weighed, current lean, evidence and files read; it returns continue, adjust or stop, with reasons and the next step. Host can continue the returned agent: ledgered, record `block`, `extend` when the asker's lease would lapse, then `resume` with the advice. Otherwise: ledgered, record `fail` with reason ADVICE_NEEDED; release any asker's lease `failed`; the retry carries the advice in `context.facts` and counts as the first failure (rules.md §7). Advice `stop`: no resume or retry; `cancel` a blocked asker, then [JUDGE] or the user. On the asker's last attempt: [JUDGE] or the user instead. One [ADVISE] per asker attempt: a second ADVICE_NEEDED in that attempt is a failure (rules.md §7). A later [REVIEW] of an advised task adds the adviser's model to `not_models` when another reviewer is routable. The script checks neither of the last two. |
+| [ADVISE] unavailable (no route, `blocked`, `pace_ahead`, or no identified independent model) | Ask once; the options include `!resume` when configured, then rebriefing the asker to proceed on its lean. |
+| Orchestrator unsure of a plan, a split, or a [REVIEW] or [JUDGE] verdict it would act on | [ADVISE] brief before acting, `not_models` containing the session model (unknown: ask the user or skip); no ledger entry. |
+| Child returns no result or malformed output | Treat as failure per rules.md §7. |
+| Host gives no activity events | Completion-only profile (supervision.md); disclose. |
+| `stop_task` emitted | Stop through the host and preserve partial results; record `confirm_stop` only after the host confirms; then treat as failure per rules.md §7. If the host cannot stop or confirm, ask the user. |
+| User cancels | Preserve artifacts and error excerpts; never retry automatically. |

@@ -1,0 +1,34 @@
+{
+  "id": "claude-code",
+  "priority": 10,
+  "identify": {
+    "clientNames": ["claude-code"],
+    "env": [],
+    "tools": ["Agent"]
+  },
+  "session": {
+    "keyEnv": "CLAUDE_CODE_SESSION_ID",
+    "toolTimeoutMs": null,
+    "waitBudgetMs": 30000
+  },
+  "dispatch": {
+    "selection": "Use the Agent path after confirming Agent is available.",
+    "paths": [
+      {
+        "tool": "Agent",
+        "when": "A Claude Code subagent is required.",
+        "model": "Pass a family alias such as opus, sonnet, haiku or fable through model, or an exact model ID.",
+        "options": "Translate effort and other settings only to options Agent explicitly supports; otherwise ask.",
+        "isolation": "Pass isolation:worktree when a separate checkout is required and supported.",
+        "stop": "Use TaskStop for a running background agent when available.",
+        "continue": "Resume a returned agent through Agent's resume parameter when available.",
+        "timeout": "Use Agent's dispatch timeout when exposed; otherwise disclose unenforced time limits."
+      }
+    ]
+  },
+  "report": {
+    "profile": "completion-only",
+    "wakeup": "completion"
+  },
+  "modelIdentity": "Read the provider and model ID from Claude Code system metadata, never self-identification."
+}

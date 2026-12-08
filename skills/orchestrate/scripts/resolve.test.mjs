@@ -104,8 +104,9 @@ function restoreEnv(name, value) {
 // A temp skill root with fixture presets keeps CLI runs off the real presets.
 function makeSkillScript({ configured = true } = {}) {
   const root = mkdtempSync(join(tmpdir(), "resolve-skill-"));
-  mkdirSync(join(root, "scripts"));
+  mkdirSync(join(root, "scripts", "core"), { recursive: true });
   cpSync(join(SCRIPTS_DIR, "resolve.mjs"), join(root, "scripts", "resolve.mjs"));
+  cpSync(join(SCRIPTS_DIR, "core", "discovery.mjs"), join(root, "scripts", "core", "discovery.mjs"));
   cpSync(join(REAL_ROOT, "schemas"), join(root, "schemas"), { recursive: true });
   if (existsSync(ADAPTERS_DIR)) cpSync(ADAPTERS_DIR, join(root, "adapters"), { recursive: true });
   if (configured) {
@@ -755,5 +756,31 @@ test("R41 validates Tier integers 1..3 and Ahead actions", () => {
     .replace("| main | ok | Only pool. |", "| main | ok | sometimes | Only pool. |");
   withPresetsDir(makeFixtures({ presets: { demo: badAhead } }), () => {
     assert.throws(() => loadPreset("demo"), /pool main: unknown Ahead "sometimes"/);
+  });
+});
+
+// ---- model cells ----
+
+test("loadPreset rejects a malformed Model cell constraint", () => {
+  for (const cell of ["opus@>5", "@latest", "opus@", "opus5@latest"]) {
+    const bad = VALID_PRESET.replace("| a | main | prov | demo/model | | |", `| a | main | prov | ${cell} | | |`);
+    withPresetsDir(makeFixtures({ presets: { demo: bad } }), () => {
+      assert.throws(() => loadPreset("demo"), /alias a: model "[^"]*"/, cell);
+    });
+  }
+});
+
+test("resolvedSnapshot resolves Model cells against a catalogue and hashes the unresolved preset", () => {
+  const family = VALID_PRESET.replace("| a | main | prov | demo/model | | |", "| a | main | prov | opus | | |");
+  const models = ["claude-opus-5-5", "claude-opus-5-6"].map((id) => ({ id, aliases: [], options: {} }));
+  const catalogue = new Map([["prov", { source: "t3", checked_at: "2026-11-14T12:00:00Z", kind: "catalogue", models }]]);
+  withPresetsDir(makeFixtures({ presets: { demo: family } }), () => {
+    const plain = resolvedSnapshot("demo");
+    const resolved = resolvedSnapshot("demo", "argument", catalogue);
+    assert.equal(plain.models[0].model, "opus");
+    assert.equal(plain.discovery, undefined);
+    assert.deepEqual([resolved.models[0].model, resolved.models[0].model_spec], ["claude-opus-5-6", "opus"]);
+    assert.deepEqual(resolved.discovery.sources, ["t3"]);
+    assert.equal(resolved.hash, plain.hash);
   });
 });

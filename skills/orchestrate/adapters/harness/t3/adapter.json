@@ -43,5 +43,8 @@
     "profile": "completion-only",
     "wakeup": "completion"
   },
+  "usage": {
+    "reader": "t3"
+  },
   "modelIdentity": "Read providers, models and options from orchestrator_capabilities and T3 harness metadata, never self-identification."
 }

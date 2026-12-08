@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { tempStateDir } from "../test-support.mjs";
-import { ESTIMATES_FILE, estimateKey, estimateOf, learnEstimates, readEstimates, sameResetsAt } from "./estimates.mjs";
+import { ESTIMATES_FILE, boundWindowIdsFor, estimateKey, estimateOf, learnEstimates, readEstimates, sameResetsAt } from "./estimates.mjs";
 import { appendHistory } from "./history.mjs";
 import { createContext } from "./state.mjs";
 
@@ -19,11 +19,11 @@ function iso(ms) {
   return new Date(ms).toISOString();
 }
 
-function setupEnv(registryBody = "") {
+function setupEnv(registryBody = "", registryModel = "model-a") {
   const { root, stateDir, historyDir } = tempStateDir("estimates-");
   const presets = join(root, "presets");
   mkdirSync(presets);
-  writeFileSync(join(presets, "pools.md"), `# pools\n\nPOOLS\n| Pool | Cap | Usage | Notes |\n| :--- | :--- | :--- | :--- |\n| main | 4 | t3:inst/w1 | |\n\nMODEL WINDOWS\n| Pool | Model | Usage |\n| :--- | :--- | :--- |\n| main | model-a | t3:inst/mw1 |\n${registryBody}`, "utf8");
+  writeFileSync(join(presets, "pools.md"), `# pools\n\nPOOLS\n| Pool | Cap | Usage | Notes |\n| :--- | :--- | :--- | :--- |\n| main | 4 | t3:inst/w1 | |\n\nMODEL WINDOWS\n| Pool | Model | Usage |\n| :--- | :--- | :--- |\n| main | ${registryModel} | t3:inst/mw1 |\n${registryBody}`, "utf8");
   process.env.ORCHESTRATE_PRESETS_DIR = presets;
   process.env.ORCHESTRATE_REGISTRY = join(presets, "pools.md");
   return { root, stateDir, historyDir, presets };
@@ -59,6 +59,31 @@ test("R38 estimates: priority is declared pool:model > declared pool > learned e
   assert.deepEqual(context2.warnings, []);
 });
 
+test("discovery-resolved models bind declared costs and windows by Model cell or family", () => {
+  setupEnv("\nCOSTS\n| Key | Window | Points |\n| :--- | :--- | :--- |\n| main:fable | mw1 | 22 |\n", "fable");
+  const context = createContext({ now: NOW });
+  const claim = { pool: "main", model: "claude-fable-5-2", model_spec: "fable", options: "" };
+  assert.equal(estimateOf(context, claim, "mw1"), 22);
+  assert.equal(estimateOf(context, { ...claim, model_spec: undefined }, "mw1"), 22);
+  assert.equal(estimateOf(context, { ...claim, model: "unrelated-id" }, "mw1"), 22);
+  assert.deepEqual(boundWindowIdsFor(context, "main", claim.model, claim.model_spec), ["w1", "mw1"]);
+  assert.deepEqual(boundWindowIdsFor(context, "main", claim.model), ["w1", "mw1"]);
+});
+
+test("learned estimates fall back to the resolved model's original spec", () => {
+  const env = setupEnv();
+  mkdirSync(env.historyDir, { recursive: true });
+  writeFileSync(join(env.historyDir, ESTIMATES_FILE), JSON.stringify({
+    v: 1,
+    updated_at: NOW,
+    entries: { "main:opus|effort=high": { w1: { samples: [4], estimate: 4 } } },
+  }), "utf8");
+  const context = createContext({ now: NOW });
+  const claim = { pool: "main", model: "claude-opus-5-5", model_spec: "opus", options: "effort=high" };
+  assert.equal(estimateOf(context, claim, "w1"), 4);
+  assert.equal(estimateOf(context, { ...claim, model_spec: "opus@>=5.5" }, "w1"), 4);
+});
+
 test("R38 estimates: missing estimates.json stays silent; malformed or unreadable warns once", () => {
   setupEnv();
   const missingCtx = createContext({ now: NOW });
@@ -91,16 +116,17 @@ test("R38 estimates: sameResetsAt tolerates sub-minute provider jitter", () => {
   assert.equal(sameResetsAt("2026-11-15T00:00:00.000Z", "2026-11-15T00:02:00.000Z"), false);
 });
 
-function addAcquire(historyDir, { leaseId, at, pool = "main", model = "main:model-a", options = "", used = 10, resetsAt = RESET }) {
+function addAcquire(historyDir, { leaseId, at, pool = "main", model = "main:model-a", modelSpec = null, options = "", used = 10, resetsAt = RESET, window = "w1" }) {
   appendHistory(createContext({ now: at, historyDir }), "leases", {
     at,
     event: "acquire",
     lease_id: leaseId,
     pool,
     model,
+    ...(modelSpec ? { model_spec: modelSpec } : {}),
     options,
     ttl_min: 30,
-    usage_at_acquire: [{ window: "w1", used, checked_at: at, resets_at: resetsAt }],
+    usage_at_acquire: [{ window, used, checked_at: at, resets_at: resetsAt }],
   });
 }
 
@@ -227,4 +253,23 @@ test("R47-2 learner: a null-reset snapshot that opened the current window yields
   assert.equal(step.entriesChanged, true);
   const stored = JSON.parse(readFileSync(join(env.historyDir, ESTIMATES_FILE), "utf8"));
   assert.deepEqual(stored.entries[estimateKey("main", "model-a", "")].w1, { samples: [27], estimate: 27 });
+});
+
+test("learner binds a registry family window to a resolved acquire model", () => {
+  const env = setupEnv("", "fable");
+  addAcquire(env.historyDir, {
+    leaseId: "FABLE",
+    at: iso(NOW_MS),
+    model: "main:claude-fable-5-2",
+    modelSpec: "fable",
+    window: "mw1",
+  });
+  addRelease(env.historyDir, { leaseId: "FABLE", at: iso(NOW_MS + 10 * MINUTE_MS) });
+  addWindowSample(env.historyDir, { at: iso(NOW_MS + 25 * MINUTE_MS), model: "fable", window: "mw1", used: 16 });
+
+  const step = learnEstimates(createContext({ now: iso(NOW_MS + 25 * MINUTE_MS) }), { sources: {}, processed_releases: [] });
+  assert.deepEqual(step.processedReleases, ["FABLE"]);
+  assert.equal(step.entriesChanged, true);
+  const stored = JSON.parse(readFileSync(join(env.historyDir, ESTIMATES_FILE), "utf8"));
+  assert.deepEqual(stored.entries[estimateKey("main", "claude-fable-5-2", "")].mw1, { samples: [6], estimate: 6 });
 });

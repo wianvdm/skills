@@ -28,6 +28,9 @@ const NON_ARGUMENT_TOKENS = new Set([
   "resets_at",
   "resume_at",
   "retry_at",
+  "round_trips",
+  "usage_source",
+  "wall_s",
   "revised_active_minutes",
   "stop_task",
   "substituted_by",
@@ -98,10 +101,10 @@ test("agent documentation meets Revision 26 word caps", () => {
   assert.ok(budgetWords <= 1150, `references/budget.md has ${budgetWords} words`);
 });
 
-test("SKILL.md declares metadata.version v1.0.0", () => {
+test("SKILL.md declares metadata.version v1.1.0", () => {
   const frontmatter = DOCUMENTS["SKILL.md"].match(/^---\r?\n([\s\S]*?)\r?\n---/);
   assert.ok(frontmatter, "SKILL.md frontmatter is missing");
-  assert.match(frontmatter[1], /^metadata:\r?\n {2}version: "v1\.0\.0"\r?$/m);
+  assert.match(frontmatter[1], /^metadata:\r?\n {2}version: "v1\.1\.0"\r?$/m);
 });
 
 test("base workflow docs contain no harness-specific dispatch names", () => {

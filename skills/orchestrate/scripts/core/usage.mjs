@@ -82,7 +82,7 @@ function projectedWindowUsage(context, { windowId, usedPercent, resetsAtIso, win
   let baseline = Infinity;
   let earlierSum = 0;
   for (const lease of liveLeases) {
-    const estimate = estimateOf(context, { pool: lease.pool, model: lease.model, options: lease.options ?? "" }, windowId);
+    const estimate = estimateOf(context, { pool: lease.pool, model: lease.model, model_spec: lease.model_spec, options: lease.options ?? "" }, windowId);
     if (estimate <= 0) continue;
     const snap = Array.isArray(lease.usage_at_acquire)
       ? lease.usage_at_acquire.find((entry) => entry?.window === windowId)

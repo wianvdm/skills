@@ -6,11 +6,12 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { allowsRole, checkAlias, executeCommand, presetAliasModels, renameWithRetry } from "./budget.mjs";
-import { acquire, sessionSettings } from "./core/commands.mjs";
+import { allowsRole, checkAlias, executeCommand, presetAliasModels } from "./budget.mjs";
+import { acquire, sessionAliasModels, sessionSettings, sessionSnapshot } from "./core/commands.mjs";
 import { readHistory } from "./core/history.mjs";
+import { resolveLevel } from "./core/levels.mjs";
 import { updateSession } from "./core/sessions.mjs";
-import { createContext } from "./core/state.mjs";
+import { createContext, renameWithRetry } from "./core/state.mjs";
 import { tempStateDir } from "./test-support.mjs";
 
 const SCRIPTS_DIR = dirname(fileURLToPath(import.meta.url));
@@ -549,6 +550,28 @@ test("session start reports header, sources, aliases, routes and pools", async (
   assert.deepEqual(result.pools.find(({ pool }) => pool === "main"), { pool: "main", level: "ok", source: "preset", reason: "preset level ok", resets_at: null, cap: 3 });
 });
 
+test("CLI session start detects the T3 harness and stores its thread", async () => {
+  const env = fresh();
+  const previous = process.env.T3CODE_THREAD_ID;
+  process.env.T3CODE_THREAD_ID = "cli-thread";
+  try {
+    const started = await run(["session", "start"]);
+    assert.equal(started.exit, 0, started.error);
+    const stored = JSON.parse(readFileSync(join(env.stateDir, "sessions", `${started.result.session}.json`), "utf8"));
+    assert.deepEqual(stored.harness, { id: "t3", key: "cli-thread", host_thread: "cli-thread" });
+  } finally {
+    if (previous === undefined) delete process.env.T3CODE_THREAD_ID;
+    else process.env.T3CODE_THREAD_ID = previous;
+  }
+});
+
+test("report rejects the removed --text option", async () => {
+  fresh();
+  const report = await run(["report", "--text"]);
+  assert.equal(report.exit, 1);
+  assert.match(report.error, /report does not accept --text/);
+});
+
 test("base session start succeeds without presets or pools and acquire is explicitly unmanaged", async () => {
   const env = freshBase();
   const started = await run(["session", "start"]);
@@ -713,12 +736,25 @@ test("session set changes mode and preset for that session only; end keeps the l
 
 // ---- acquire ----
 
+test("acquire ok omits default fields and retains non-default fallbacks and skips", async () => {
+  fresh();
+  const session = await startSession();
+  const plain = await run(["acquire", "UNIT", "--session", session, "--alias", "m1"]);
+  assert.equal(plain.result.status, "ok");
+  assert.equal(plain.result.fallback, undefined);
+  assert.equal(plain.result.skipped, undefined);
+  assert.equal(plain.result.next, undefined);
+  assert.equal(plain.result.waited_s, undefined);
+  const skipped = await run(["acquire", "UNIT", "--session", session, "--not-model", "model-a"]);
+  assert.deepEqual(skipped.result.skipped, [{ alias: "m1", reason: "model model-a excluded" }]);
+});
+
 test("acquire walks the route in order, skips excluded models and reports why", async () => {
   fresh();
   const session = await startSession();
   const first = await run(["acquire", "UNIT", "--session", session, "--not-model", "model-a", "--task", "T1"]);
   assert.equal(first.exit, 0);
-  assert.deepEqual([first.result.status, first.result.alias, first.result.fallback], ["ok", "m2", false]);
+  assert.deepEqual([first.result.status, first.result.alias, first.result.fallback], ["ok", "m2", undefined]);
   assert.deepEqual(first.result.skipped, [{ alias: "m1", reason: "model model-a excluded" }]);
   assert.match(first.result.lease_id, /^main\.0\.[0-9a-f]{8}$/);
   const only = await run(["acquire", "UNIT", "--session", session, "--alias", "o1"]);
@@ -1823,7 +1859,7 @@ test("state files carry schema 1 and are named by the encoded lowercase key", as
   assert.deepEqual(stored, { schema: 1, target: "main:model-a", level: "save", set_at: NOW.replace("Z", ".000Z"), expires_at: null, duration: "cleared", reason: "why" });
   const sessionFile = JSON.parse(readFileSync(join(env.stateDir, "sessions", `${session}.json`), "utf8"));
   assert.equal(sessionFile.schema, 1);
-  assert.deepEqual(Object.keys(sessionFile), ["schema", "id", "preset", "mode", "created_at", "updated_at", "overrides", "paused", "snapshot", "preset_hash"]);
+  assert.deepEqual(Object.keys(sessionFile), ["schema", "id", "preset", "mode", "created_at", "updated_at", "overrides", "paused", "harness", "snapshot", "preset_hash"]);
 });
 
 test("renameWithRetry retries transient EPERM, then gives up and removes the temp file", () => {
@@ -1851,6 +1887,15 @@ test("renameWithRetry retries transient EPERM, then gives up and removes the tem
   };
   assert.throws(() => renameWithRetry(temporary, join(root, "state.json"), fatal), /gone/);
   assert.equal(calls, 1);
+});
+
+test("state rename survives sustained transient Windows contention", () => {
+  let attempts = 0;
+  renameWithRetry("temporary", "destination", () => {
+    attempts++;
+    if (attempts <= 5) throw Object.assign(new Error("busy"), { code: "EPERM" });
+  });
+  assert.equal(attempts, 6);
 });
 
 // ---- Revision 8: model trips, cleanup and approval lifetime ----
@@ -2680,7 +2725,10 @@ test("R30-1: mixed-case registry pool ids bind pool and model-key session overri
 test("R19 history: acquire ok and release append their documented records", async () => {
   const env = fresh();
   const session = await startSession();
-  const acquired = await run(["acquire", "UNIT", "--session", session, "--alias", "m2", "--ttl", "7.5"]);
+  updateSession(createContext({ now: NOW }), session, (current) => {
+    current.harness = { id: "generic", host_thread: null };
+  });
+  const acquired = await run(["acquire", "UNIT", "--session", session, "--alias", "m2", "--ttl", "7.5", "--task", "T1"]);
   assert.equal(acquired.exit, 0, acquired.error);
   let records = readHistory(env.historyDir, "leases").records;
   assert.deepEqual(records[0], {
@@ -2691,6 +2739,7 @@ test("R19 history: acquire ok and release append their documented records", asyn
     preset: "default",
     mode: "balanced",
     role: "UNIT",
+    task: "T1",
     alias: "m2",
     pool: "main",
     model: "main:model-b",
@@ -2702,7 +2751,7 @@ test("R19 history: acquire ok and release append their documented records", asyn
     usage_at_acquire: [],
     estimate: { w1: 0, w2: 0 },
   });
-  const released = await run(["release", acquired.result.lease_id, "--outcome", "done", "--usage", '{"input":12,"output":3.5}'], { now: minutesFromNow(7.5) });
+  const released = await run(["release", acquired.result.lease_id, "--outcome", "done", "--thread", "child"], { now: minutesFromNow(7.5) });
   assert.equal(released.exit, 0, released.error);
   records = readHistory(env.historyDir, "leases").records;
   assert.deepEqual(records[1], {
@@ -2713,11 +2762,14 @@ test("R19 history: acquire ok and release append their documented records", asyn
     pool: "main",
     model: "main:model-b",
     role: "UNIT",
+    task: "T1",
     alias: "m2",
     session,
     outcome: "done",
     held_min: 7.5,
-    usage: { input: 12, output: 3.5 },
+    thread: "child",
+    usage: null,
+    usage_source: "generic exposes no per-thread usage to this skill",
   });
   await run(["release", acquired.result.lease_id, "--outcome", "done"]);
   assert.equal(readHistory(env.historyDir, "leases").records.length, 2);
@@ -2728,15 +2780,15 @@ test("R19 history: acquire wait and blocked append records, paused appends nothi
   const holder = await startSession();
   const held = await run(["acquire", "UNIT", "--session", holder, "--alias", "o1"]);
   const waiter = await startSession();
-  const wait = await run(["acquire", "UNIT", "--session", waiter, "--alias", "o1"]);
+  const wait = await run(["acquire", "UNIT", "--session", waiter, "--alias", "o1", "--task", "W1"]);
   assert.equal(wait.exit, 3);
   const waitRecord = readHistory(env.historyDir, "leases").records.find(({ event }) => event === "wait");
   assert.deepEqual(waitRecord, {
-    v: 1, at: iso(NOW_MS), event: "wait", session: waiter, role: "UNIT", pools: ["other"], retry_at: held.result.expires_at, waited_s: 0,
+    v: 1, at: iso(NOW_MS), event: "wait", session: waiter, role: "UNIT", task: "W1", pools: ["other"], retry_at: held.result.expires_at, waited_s: 0,
   });
   await run(["set", "other", "off", "--here", "--session", waiter, "--until", "cleared"]);
   await run(["release", held.result.lease_id, "--outcome", "done"]);
-  const blocked = await run(["acquire", "UNIT", "--session", waiter, "--alias", "o1"]);
+  const blocked = await run(["acquire", "UNIT", "--session", waiter, "--alias", "o1", "--task", "B1"]);
   assert.equal(blocked.exit, 3);
   const blockedRecord = readHistory(env.historyDir, "leases").records.find(({ event }) => event === "blocked");
   assert.deepEqual(blockedRecord, {
@@ -2745,6 +2797,7 @@ test("R19 history: acquire wait and blocked append records, paused appends nothi
     event: "blocked",
     session: waiter,
     role: "UNIT",
+    task: "B1",
     blockers: [{ alias: "o1", pool: "other", level: "off", source: "session" }],
     resume_at: null,
   });
@@ -2767,17 +2820,14 @@ test("R19 history: a failing history dir leaves acquire and release outcomes and
   assert.ok(released.result.warnings.some((warning) => warning.includes("could not append history")));
 });
 
-test("R19 release: --usage accepts only a JSON object of finite numbers and validates before release", async () => {
+test("R19 release: model-typed --usage is removed and --thread releases", async () => {
   fresh();
   const session = await startSession();
   const acquired = await run(["acquire", "UNIT", "--session", session, "--alias", "o1"]);
-  const invalid = ["{", "null", "[]", '{"input":"12"}', '{"input":null}', '{"nested":{"value":1}}', '{"input":1e309}'];
-  for (const usage of invalid) {
-    const rejected = await run(["release", acquired.result.lease_id, "--outcome", "done", "--usage", usage]);
-    assert.equal(rejected.exit, 1, usage);
-    assert.match(rejected.error, /--usage/, usage);
-  }
-  const released = await run(["release", acquired.result.lease_id, "--outcome", "done", "--usage", "{}"]);
+  const rejected = await run(["release", acquired.result.lease_id, "--outcome", "done", "--usage", '{"input":12}']);
+  assert.equal(rejected.exit, 1);
+  assert.match(rejected.error, /unknown flag --usage/);
+  const released = await run(["release", acquired.result.lease_id, "--outcome", "done", "--thread", "child"]);
   assert.deepEqual([released.exit, released.result.released], [0, true]);
 });
 
@@ -3228,7 +3278,7 @@ test("R41 default ask pauses with exact options and acquire --pace force complet
   const env = fresh();
   writePaceUsage(env);
   const session = await startSession();
-  const asked = await run(["acquire", "UNIT", "--session", session]);
+  const asked = await run(["acquire", "UNIT", "--session", session, "--task", "P1"]);
   assert.equal(asked.exit, 3);
   assert.equal(asked.result.status, "pace_ahead");
   assert.equal(asked.result.waited_s, 0);
@@ -3250,6 +3300,7 @@ test("R41 default ask pauses with exact options and acquire --pace force complet
   assert.equal(forced.result.pace.action, "force");
   const history = readHistory(env.historyDir, "leases").records;
   assert.equal(history.find((record) => record.event === "pace_ahead").pace_action, "ask");
+  assert.equal(history.find((record) => record.event === "pace_ahead").task, "P1");
   const claim = history.find((record) => record.event === "acquire");
   assert.deepEqual([claim.forced, claim.pace_action, claim.action_source], [true, "force", "session"]);
 });
@@ -3576,4 +3627,205 @@ test("R52-5 hard off names the pace gap only when the gap is positive", async ()
   writeCache(env, "inst", [{ id: "w2", usedPercent: 95, resetsAt: iso(NOW_MS + 150 * MINUTE_MS), windowDurationMins: WINDOW_MINUTES }]);
   const ahead = await levelOf(session);
   assert.match(ahead.reason, /, 45 points ahead of pace$/);
+});
+
+// ---- model discovery ----
+
+const DISCOVERY_EMAIL = "private.person@example.invalid";
+
+function discoveryModel(slug, aliases = []) {
+  return { slug, aliases, capabilities: { optionDescriptors: [{ id: "effort", type: "select", options: [{ id: "low" }, { id: "high" }] }] } };
+}
+
+function writeDiscoveryCache(env, slugs, windows = [{ id: "pw", usedPercent: 20 }, { id: "mw", usedPercent: 20, resetsAt: FUTURE_RESET }]) {
+  const cache = {
+    instanceId: "minst",
+    enabled: true,
+    status: "ready",
+    auth: { status: "authenticated", email: DISCOVERY_EMAIL },
+    checkedAt: NOW,
+    models: slugs.map((slug) => discoveryModel(slug)),
+    usageLimits: { checkedAt: NOW, windows },
+  };
+  writeFileSync(join(env.cache, "minst.json"), JSON.stringify(cache), "utf8");
+}
+
+const DISCOVERY_PRESET = `# disc
+Fixture preset with discovered models.
+
+POOLS
+| Pool | Level | Notes |
+| :--- | :--- | :--- |
+| main | ok | |
+| other | ok | |
+| modelpool | ok | |
+
+MODELS
+| Alias | Pool | Provider | Model | Options | Why pinned |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| d1 | main | minst | opus | effort=high | |
+| d2 | main | minst | opus@>=5.5 | effort=ultra | |
+| d3 | other | minst | claude-opus-4-6 | | pinned for repeatability |
+| d4 | other | minst | claude-sonnet-4-1 | | |
+| d5 | other | minst | kimi | | |
+| d6 | modelpool | minst | fable | | |
+
+ROUTES
+| Role | Order |
+| :--- | :--- |
+${[...ROLES, "ESCALATE"].map((role) => `| [${role}] | d1, d5, d6 |`).join("\n")}
+`;
+
+const DISCOVERY_SLUGS = ["claude-opus-5-5", "claude-opus-4-6", "claude-sonnet-5-5", "claude-fable-5-2"];
+
+function freshDiscovery() {
+  const env = fresh();
+  writeFileSync(join(env.root, "presets", "disc.md"), DISCOVERY_PRESET, "utf8");
+  writeDiscoveryCache(env, DISCOVERY_SLUGS);
+  return env;
+}
+
+test("discovery: session start resolves Model cells, prints the models line and snapshots resolved ids", async () => {
+  freshDiscovery();
+  const started = await run(["session", "start", "disc"]);
+  assert.equal(started.exit, 0, started.error);
+  const [firstLine, modelsLine] = started.result.header.split("\n");
+  assert.match(firstLine, /^orchestrate: preset disc \(argument\), mode balanced \(default\), session [0-9a-f]+$/);
+  assert.equal(modelsLine, [
+    "models: opus -> claude-opus-5-5 (t3)",
+    "opus@>=5.5 -> claude-opus-5-5 (t3)",
+    "claude-opus-4-6 (pinned, t3; newer claude-opus-5-5 available)",
+    "claude-sonnet-4-1 -> claude-sonnet-5-5 (t3; pinned claude-sonnet-4-1 not offered by minst; using claude-sonnet-5-5 (family sonnet))",
+    "kimi -> unavailable: not discovered (t3)",
+    "fable -> claude-fable-5-2 (t3)",
+  ].join(", "));
+  const byAlias = Object.fromEntries(started.result.aliases.map((row) => [row.alias, row]));
+  assert.deepEqual(Object.fromEntries(Object.entries(byAlias).map(([alias, row]) => [alias, row.model])), {
+    d1: "claude-opus-5-5", d2: "claude-opus-5-5", d3: "claude-opus-4-6", d4: "claude-sonnet-5-5", d5: "kimi", d6: "claude-fable-5-2",
+  });
+  assert.deepEqual([byAlias.d5.level, byAlias.d5.reason], ["off", "model not discovered"]);
+  assert.equal(byAlias.d1.spec, "opus");
+  assert.equal(byAlias.d1.resolution.source, "t3");
+  assert.ok(started.result.warnings.includes("alias d2: option effort=ultra not offered by minst/claude-opus-5-5; dropped"));
+  assert.ok(started.result.warnings.some((warning) => warning.includes("pinned claude-sonnet-4-1 not offered by minst")));
+  const snapshot = sessionSnapshot(started.result.session).snapshot;
+  assert.deepEqual(snapshot.models.map((row) => row.model), ["claude-opus-5-5", "claude-opus-5-5", "claude-opus-4-6", "claude-sonnet-5-5", "kimi", "claude-fable-5-2"]);
+  assert.equal(snapshot.models[1].options, "");
+  assert.equal(JSON.stringify([started.result, snapshot]).includes(DISCOVERY_EMAIL), false);
+});
+
+test("discovery: session set and start-new resume forward discovery warnings", async () => {
+  freshDiscovery();
+  const session = (await run(["session", "start", "disc"])).result.session;
+  const warning = "alias d2: option effort=ultra not offered by minst/claude-opus-5-5; dropped";
+  const changed = await run(["session", "set", "--session", session, "--preset", "disc"]);
+  assert.equal(changed.exit, 0, changed.error);
+  assert.ok(changed.result.warnings.includes(warning));
+  const resumed = await run(["cmd", "--session", session, "!resume start-new"]);
+  assert.equal(resumed.exit, 0, resumed.error);
+  assert.ok(resumed.result.warnings.includes(warning));
+});
+
+test("discovery: a later cache change keeps the stored ids and never asks to resume", async () => {
+  const env = freshDiscovery();
+  const session = (await run(["session", "start", "disc"])).result.session;
+  writeDiscoveryCache(env, ["claude-opus-6-0", "claude-sonnet-6-0", "claude-fable-6-0"]);
+  const checked = await run(["check", "d1", "UNIT", "--session", session]);
+  assert.equal(checked.exit, 0, checked.error);
+  assert.equal(checked.result.model, "claude-opus-5-5");
+  assert.equal(checked.result.allowed, true);
+  const status = await run(["status", "--session", session]);
+  assert.equal(status.exit, 0, status.error);
+  assert.deepEqual(sessionAliasModels(session)?.d6, "claude-fable-5-2");
+});
+
+test("discovery: a route skips an alias whose model is not discovered", async () => {
+  freshDiscovery();
+  const session = (await run(["session", "start", "disc"])).result.session;
+  const unavailable = await run(["check", "d5", "UNIT", "--session", session]);
+  assert.equal(unavailable.result.level, "off");
+  assert.equal(unavailable.result.source, "discovery");
+  assert.equal(unavailable.result.allowed, false);
+});
+
+test("discovery: a MODEL WINDOWS row keyed fable binds to the resolved id", async () => {
+  const env = freshDiscovery();
+  writeDiscoveryCache(env, DISCOVERY_SLUGS, [{ id: "pw", usedPercent: 20 }, { id: "mw", usedPercent: 96, resetsAt: FUTURE_RESET }]);
+  const session = (await run(["session", "start", "disc"])).result.session;
+  const bound = await run(["check", "d6", "UNIT", "--session", session]);
+  assert.equal(bound.result.model, "claude-fable-5-2");
+  assert.equal(bound.result.level, "off");
+  assert.equal(bound.result.source, "measured");
+  const unbound = await run(["check", "d1", "UNIT", "--session", session]);
+  assert.equal(unbound.result.level, "ok");
+});
+
+test("discovery: a preset without a discovery source keeps its literal Model cells", async () => {
+  fresh();
+  const started = await run(["session", "start"]);
+  assert.equal(started.result.header.includes("\n"), false);
+  assert.equal(started.result.aliases.find(({ alias }) => alias === "f1").model, "Fable");
+  assert.equal(started.result.aliases.some((row) => row.resolution), false);
+});
+
+test("discovery: model-cell overrides and trips bind resolved ids and their specs", async () => {
+  fresh();
+  const literalSession = await startSession();
+  await run(["set", "modelpool:fable", "off", "--until", "cleared"]);
+  const literalOverride = await run(["check", "f1", "UNIT", "--session", literalSession]);
+  assert.deepEqual([literalOverride.result.level, literalOverride.result.source], ["off", "override"]);
+  await run(["trip", "modelpool:fable", "--kind", "quota", "--until", FUTURE_RESET]);
+  const literalTrip = await run(["check", "f1", "UNIT", "--session", literalSession]);
+  assert.deepEqual([literalTrip.result.level, literalTrip.result.source], ["off", "trip"]);
+
+  freshDiscovery();
+  const resolvedSession = await startSession("disc");
+  await run(["set", "main:opus", "off", "--until", "cleared"]);
+  const resolvedOverride = await run(["check", "d1", "UNIT", "--session", resolvedSession]);
+  assert.deepEqual([resolvedOverride.result.level, resolvedOverride.result.source], ["off", "override"]);
+  await run(["trip", "modelpool:fable", "--kind", "quota", "--until", FUTURE_RESET]);
+  const resolvedTrip = await run(["check", "d6", "UNIT", "--session", resolvedSession]);
+  assert.deepEqual([resolvedTrip.result.level, resolvedTrip.result.source], ["off", "trip"]);
+});
+
+test("discovery: matching model and spec keys read a global override once", async () => {
+  fresh();
+  const set = await run(["set", "main:opus", "off", "--until", "cleared"]);
+  assert.equal(set.exit, 0, set.error);
+  const result = resolveLevel(createContext({ now: NOW }), { pool: "main", model: "opus", spec: "opus" });
+  assert.equal(result.binding.filter(({ source }) => source === "override").length, 1);
+});
+
+test("discovery: an in-flight lease keeps the spec needed by its declared pin cost", async () => {
+  const env = freshDiscovery();
+  const presetPath = join(env.root, "presets", "disc.md");
+  const preset = DISCOVERY_PRESET.replace(
+    "| d3 | other | minst | claude-opus-4-6 | | pinned for repeatability |",
+    "| d3 | main | minst | claude-opus-4-6 | | |",
+  );
+  writeFileSync(presetPath, preset, "utf8");
+  writeDiscoveryCache(env, ["claude-opus-5-5", "claude-fable-5-2"]);
+  addCosts(env, [["main:claude-opus-4-6", "w2", "27"]]);
+  const firstReset = iso(NOW_MS + 285 * MINUTE_MS);
+  writeCache(env, "inst", [{ id: "w2", usedPercent: 0, resetsAt: firstReset, windowDurationMins: WINDOW_MINUTES }]);
+  const session = await startSession("disc");
+
+  const first = await run(["acquire", "ARCH", "--session", session, "--alias", "d3", "--pace", "force"]);
+  assert.equal(first.result.projected_percent, 27);
+  const second = await run(["acquire", "ARCH", "--session", session, "--alias", "d3", "--pace", "force"]);
+  assert.equal(second.result.projected_percent, 54);
+  const acquireRow = readHistory(env.historyDir, "leases").records.find((record) => record.event === "acquire");
+  assert.equal(acquireRow.model_spec, "claude-opus-4-6");
+});
+
+test("session end records the harness surface on the runs history row", async () => {
+  const env = fresh();
+  const session = await startSession();
+  updateSession(createContext({ now: NOW }), session, (current) => {
+    current.harness = { id: "claude-code", surface: "t3", host_thread: "t3-thread-1" };
+  });
+  const ended = await run(["session", "end", "--session", session]);
+  assert.equal(ended.exit, 0, ended.error);
+  const runRow = readHistory(env.historyDir, "runs").records[0];
+  assert.equal(runRow.surface, "t3");
 });

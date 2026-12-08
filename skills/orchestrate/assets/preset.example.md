@@ -1,7 +1,7 @@
 # example
 Annotated routing overlay: replace placeholder aliases, provider and model families with user-local choices.
 
-POOLS selects registry pools and their ceiling. Ahead sets the pace-only action; `-` inherits. MODELS defines aliases and tiers 1 (strongest) through 3 (cheapest). ROUTES covers every required role; ADVISE and ESCALATE are optional. SETTINGS overrides preset-scoped defaults. For a settings-only preset, omit POOLS, MODELS and ROUTES and keep only SETTINGS: base host-native advisory dispatch remains.
+POOLS selects registry pools and their ceiling. Ahead sets the pace-only action; `-` inherits. MODELS defines aliases and tiers 1 (strongest) through 3 (cheapest). A Model cell is a family (`light-family`, newest offered), a family with a constraint (`core-family@>=2`; also `@latest` and `@2.1`) or a pinned id with a reason in Why pinned. ROUTES covers every required role; ADVISE and ESCALATE are optional. SETTINGS overrides preset-scoped defaults. For a settings-only preset, omit POOLS, MODELS and ROUTES and keep only SETTINGS: base host-native advisory dispatch remains.
 
 POOLS
 | Pool | Level | Ahead | Notes |
@@ -11,8 +11,9 @@ POOLS
 MODELS
 | Alias | Pool | Provider | Model | Options | Tier | Why pinned |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| light | main | provider | model-light | effort=low | 3 | Placeholder light-role family. |
-| core | main | provider | model-core | effort=high | 1 | Placeholder core-role family. |
+| light | main | provider | light-family | effort=low | 3 | |
+| core | main | provider | core-family@>=2 | effort=high | 1 | |
+| fixed | main | provider | model-fixed-id | effort=high | 2 | Placeholder pin: behaviour the family's newer versions changed. |
 
 ROUTES
 | Role | Order |

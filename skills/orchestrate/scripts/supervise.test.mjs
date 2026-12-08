@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -820,6 +820,156 @@ function tripPoolA(env) {
   assert.equal(tripped.status, 0, tripped.stderr);
 }
 
+test("start trusts a live acquire lease instead of double-counting its projected usage", () => {
+  const env = makeBudgetEnv();
+  const now = new Date();
+  const registryPath = join(env.presets, "pools.md");
+  const registry = readFileSync(registryPath, "utf8")
+    .replace("| pool-a | 3 | - | |", "| pool-a | 3 | t3:inst/w2 | |");
+  writeFileSync(registryPath, `${registry}\nCOSTS\n| Key | Window | Points |\n| :--- | :--- | :--- |\n| pool-a | w2 | 27 |\n`, "utf8");
+  mkdirSync(join(env.dir, "cache"));
+  writeFileSync(join(env.dir, "cache", "inst.json"), JSON.stringify({
+    usageLimits: {
+      checkedAt: now.toISOString(),
+      windows: [{ id: "w2", usedPercent: 20, resetsAt: new Date(now.getTime() + 150 * 60_000).toISOString(), windowDurationMins: 300 }],
+    },
+  }), "utf8");
+  const session = startSession(env);
+  const acquired = runBudget(["acquire", "UNIT", "--session", session, "--alias", "kfc", "--task", "U1", "--now", now.toISOString()], env);
+  assert.equal(acquired.status, 0, acquired.stderr);
+  const lease = JSON.parse(acquired.stdout).lease_id;
+  const ledgerPath = join(env.dir, "ledger.json");
+  assert.equal(runBudgetCli(["init", ledgerPath, "--session", session, writePacket(env.dir, makePacket())], env).status, 0);
+  const startEvent = JSON.stringify({ type: "start", task_id: "U1", alias: "kfc", lease, at: now.toISOString() });
+  const recorded = runBudgetCli(["record", ledgerPath, startEvent], env);
+  assert.equal(recorded.status, 0, recorded.stderr);
+});
+
+test("start refuses a lease already held by another running task", () => {
+  const env = makeBudgetEnv();
+  const session = startSession(env);
+  const acquired = runBudget(["acquire", "UNIT", "--session", session, "--alias", "kfc"], env);
+  assert.equal(acquired.status, 0, acquired.stderr);
+  const lease = JSON.parse(acquired.stdout).lease_id;
+  const ledgerPath = join(env.dir, "ledger.json");
+  const packets = [makePacket("U1"), makePacket("U2")].map((packet) => writePacket(env.dir, packet));
+  assert.equal(runBudgetCli(["init", ledgerPath, "--session", session, ...packets], env).status, 0);
+  const first = JSON.stringify({ type: "start", task_id: "U1", alias: "kfc", lease });
+  assert.equal(runBudgetCli(["record", ledgerPath, first], env).status, 0);
+  const second = JSON.stringify({ type: "start", task_id: "U2", alias: "kfc", lease });
+  const refused = runBudgetCli(["record", ledgerPath, second], env);
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, new RegExp(`lease ${lease} is already held by U1`));
+  assert.deepEqual(readLedger(ledgerPath).tasks.map((task) => task.state), ["running", "pending"]);
+});
+
+test("preset-only ledger accepts a live lease acquired through a session", () => {
+  const env = makeBudgetEnv();
+  const session = startSession(env);
+  const acquired = runBudget(["acquire", "UNIT", "--session", session, "--alias", "kfc", "--task", "U1"], env);
+  assert.equal(acquired.status, 0, acquired.stderr);
+  const lease = JSON.parse(acquired.stdout).lease_id;
+  const ledgerPath = join(env.dir, "ledger.json");
+  assert.equal(runBudgetCli(["init", ledgerPath, "--preset", "fixture", writePacket(env.dir, makePacket())], env).status, 0);
+  const event = JSON.stringify({ type: "start", task_id: "U1", alias: "kfc", lease });
+  const recorded = runBudgetCli(["record", ledgerPath, event], env);
+  assert.equal(recorded.status, 0, recorded.stderr);
+  assert.equal(readLedger(ledgerPath).tasks[0].state, "running");
+});
+
+test("start refuses mismatched and expired acquire leases", () => {
+  const env = makeBudgetEnv();
+  const session = startSession(env);
+  const ledgerPath = join(env.dir, "ledger.json");
+  assert.equal(runBudgetCli(["init", ledgerPath, "--session", session, writePacket(env.dir, makePacket())], env).status, 0);
+  const wrongTask = runBudget(["acquire", "UNIT", "--session", session, "--alias", "kfc", "--task", "WRONG"], env);
+  const wrongTaskId = JSON.parse(wrongTask.stdout).lease_id;
+  const mismatch = JSON.stringify({ type: "start", task_id: "U1", alias: "kfc", lease: wrongTaskId });
+  const refused = runBudgetCli(["record", ledgerPath, mismatch], env);
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /task WRONG, expected U1/);
+  assert.equal(readLedger(ledgerPath).tasks[0].state, "pending");
+  assert.equal(runBudget(["release", wrongTaskId, "--outcome", "cancelled"], env).status, 0);
+
+  const past = new Date(Date.now() - 120_000).toISOString();
+  const expired = runBudget(["acquire", "UNIT", "--session", session, "--alias", "kfc", "--task", "U1", "--ttl", "1", "--now", past], env);
+  const expiredId = JSON.parse(expired.stdout).lease_id;
+  const expiredEvent = JSON.stringify({ type: "start", task_id: "U1", alias: "kfc", lease: expiredId });
+  const expiredResult = runBudgetCli(["record", ledgerPath, expiredEvent], env);
+  assert.equal(expiredResult.status, 1);
+  assert.match(expiredResult.stderr, new RegExp(`lease ${expiredId} is missing or expired`));
+});
+
+test("session end releases terminal-task leases and reports pending and running work", () => {
+  const env = makeBudgetEnv();
+  const now = Date.now();
+  const at = (offsetSeconds) => new Date(now + offsetSeconds * 1000).toISOString();
+  const started = runBudget(["session", "start", "fixture", "--now", at(0)], env);
+  const session = JSON.parse(started.stdout).session;
+  const packets = [makePacket("U1"), makePacket("U2"), makePacket("U3")].map((packet) => writePacket(env.dir, packet));
+  const ledgerPath = join(env.dir, "ledger.json");
+  assert.equal(runBudgetCli(["init", ledgerPath, "--session", session, ...packets], env).status, 0);
+  const storedSession = JSON.parse(readFileSync(join(env.stateDir, "sessions", `${session}.json`), "utf8"));
+  assert.deepEqual(storedSession.ledgers, [ledgerPath]);
+  assert.equal(runBudgetCli(["add", ledgerPath, "--session", session, writePacket(env.dir, makePacket("U4"))], env).status, 0);
+  const dedupedSession = JSON.parse(readFileSync(join(env.stateDir, "sessions", `${session}.json`), "utf8"));
+  assert.deepEqual(dedupedSession.ledgers, [ledgerPath]);
+  assert.equal(runBudget(["session", "end", "--session", session, "--now", at(1)], env).status, 0);
+
+  const closeoutEnv = makeBudgetEnv();
+  const closeoutSession = startSession(closeoutEnv);
+  const closeoutLedger = join(closeoutEnv.dir, "ledger.json");
+  const closeoutPackets = [makePacket("U1"), makePacket("U2"), makePacket("U3")].map((packet) => writePacket(closeoutEnv.dir, packet));
+  assert.equal(runBudgetCli(["init", closeoutLedger, "--session", closeoutSession, ...closeoutPackets], closeoutEnv).status, 0);
+  const leases = ["U1", "U2"].map((task) => {
+    const acquired = runBudget(["acquire", "UNIT", "--session", closeoutSession, "--alias", "kfc", "--task", task, "--now", at(0)], closeoutEnv);
+    assert.equal(acquired.status, 0, acquired.stderr);
+    return JSON.parse(acquired.stdout).lease_id;
+  });
+  leases.forEach((lease, index) => {
+    const event = JSON.stringify({ type: "start", task_id: `U${index + 1}`, alias: "kfc", lease, at: at(index + 1) });
+    assert.equal(runBudgetCli(["record", closeoutLedger, event], closeoutEnv).status, 0);
+  });
+  assert.equal(runBudgetCli(["record", closeoutLedger, JSON.stringify({ type: "succeed", task_id: "U1", at: at(3) })], closeoutEnv).status, 0);
+  const ended = runBudget(["session", "end", "--session", closeoutSession, "--now", at(4)], closeoutEnv);
+  assert.equal(ended.status, 0, ended.stderr);
+  const result = JSON.parse(ended.stdout);
+  assert.deepEqual(result.invariant, { pending: ["U3"], running: ["U2"], released: [leases[0]], held: [leases[1]] });
+  assert.ok(result.warnings.some((warning) => warning.includes("pending task U3")));
+  assert.ok(result.warnings.some((warning) => warning.includes("running or blocked task U2")));
+  assert.ok(result.warnings.some((warning) => warning.includes(`still holds lease ${leases[1]}`)));
+  assert.equal(existsSync(join(closeoutEnv.stateDir, "leases", "pool-a", "0.json")), false);
+  assert.equal(existsSync(join(closeoutEnv.stateDir, "leases", "pool-a", "1.json")), true);
+  assert.equal(existsSync(join(closeoutEnv.stateDir, "sessions", `${closeoutSession}.json`)), false);
+});
+
+test("session end holds a lease when its task id is running in another ledger", () => {
+  const env = makeBudgetEnv();
+  const session = startSession(env);
+  const ledgers = ["first.json", "second.json"].map((name) => join(env.dir, name));
+  for (const ledgerPath of ledgers) {
+    assert.equal(runBudgetCli(["init", ledgerPath, "--session", session, writePacket(env.dir, makePacket())], env).status, 0);
+  }
+  const leases = ledgers.map(() => {
+    const acquired = runBudget(["acquire", "UNIT", "--session", session, "--alias", "kfc", "--task", "U1"], env);
+    assert.equal(acquired.status, 0, acquired.stderr);
+    return JSON.parse(acquired.stdout).lease_id;
+  });
+  for (const [index, ledgerPath] of ledgers.entries()) {
+    const event = JSON.stringify({ type: "start", task_id: "U1", alias: "kfc", lease: leases[index] });
+    assert.equal(runBudgetCli(["record", ledgerPath, event], env).status, 0);
+  }
+  assert.equal(runBudgetCli(["record", ledgers[0], JSON.stringify({ type: "succeed", task_id: "U1" })], env).status, 0);
+  const ended = runBudget(["session", "end", "--session", session], env);
+  assert.equal(ended.status, 0, ended.stderr);
+  const result = JSON.parse(ended.stdout);
+  assert.deepEqual(result.invariant.running, ["U1"]);
+  assert.ok(result.invariant.held.includes(leases[1]));
+  assert.ok(!result.invariant.released?.includes(leases[1]));
+  assert.ok(result.warnings.some((warning) => warning.includes(`still holds lease ${leases[1]}`)));
+  assert.equal(existsSync(join(env.stateDir, "leases", "pool-a", "1.json")), true);
+});
+
 test("start on a ledger with a session is rejected for an alias whose pool is off", () => {
   const env = makeBudgetEnv();
   const ledgerPath = join(env.dir, "ledger.json");
@@ -1101,7 +1251,7 @@ test("a ledger without a preset keeps the alias-only reviewer check", () => {
 
 test("R8 lease renewal: record start stores the lease and extend renews from remaining active time", () => {
   const env = makeBudgetEnv();
-  const start = "2026-11-14T12:00:00Z";
+  const start = new Date().toISOString();
   const started = runBudget(["session", "start", "fixture", "--now", start], env);
   assert.equal(started.status, 0, started.stderr);
   const session = JSON.parse(started.stdout).session;
@@ -1114,16 +1264,16 @@ test("R8 lease renewal: record start stores the lease and extend renews from rem
   assert.equal(runBudgetCli(["record", ledgerPath, startEvent], env).status, 0);
   assert.equal(readLedger(ledgerPath).tasks[0].lease, lease);
 
-  const extend = JSON.stringify({ type: "extend", task_id: "U1", at: "2026-11-14T12:05:00Z", max_active_minutes: 50, reason: "More work." });
+  const extend = JSON.stringify({ type: "extend", task_id: "U1", at: new Date(Date.parse(start) + 300_000).toISOString(), max_active_minutes: 50, reason: "More work." });
   const extended = runBudgetCli(["record", ledgerPath, extend], env);
   assert.equal(extended.status, 0, extended.stderr);
   const stored = JSON.parse(readFileSync(join(env.stateDir, "leases", "pool-a", "0.json"), "utf8"));
-  assert.equal(stored.expires_at, "2026-11-14T12:50:00.000Z");
+  assert.equal(stored.expires_at, new Date(Date.parse(start) + 3_000_000).toISOString());
 });
 
 test("R9 FD6: extend records a warning instead of throwing when its lease is gone", () => {
   const env = makeBudgetEnv();
-  const start = "2026-11-14T12:00:00Z";
+  const start = new Date().toISOString();
   const session = startSession(env);
   const acquired = runBudget(["acquire", "UNIT", "--session", session, "--alias", "kfc", "--now", start], env);
   assert.equal(acquired.status, 0, acquired.stderr);
@@ -1134,7 +1284,7 @@ test("R9 FD6: extend records a warning instead of throwing when its lease is gon
   assert.equal(runBudgetCli(["record", ledgerPath, startEvent], env).status, 0);
   assert.equal(runBudget(["release", lease, "--outcome", "done", "--now", start], env).status, 0);
 
-  const extend = JSON.stringify({ type: "extend", task_id: "U1", at: "2026-11-14T12:05:00Z", max_active_minutes: 50, reason: "More work." });
+  const extend = JSON.stringify({ type: "extend", task_id: "U1", at: new Date(Date.parse(start) + 300_000).toISOString(), max_active_minutes: 50, reason: "More work." });
   const extended = runBudgetCli(["record", ledgerPath, extend], env);
   assert.equal(extended.status, 0, extended.stderr);
   const task = readLedger(ledgerPath).tasks[0];
@@ -1144,7 +1294,7 @@ test("R9 FD6: extend records a warning instead of throwing when its lease is gon
 
 test("R31: extend records a distinct busy warning when the lease marker stays held", () => {
   const env = makeBudgetEnv();
-  const start = "2026-11-14T12:00:00Z";
+  const start = new Date().toISOString();
   const session = startSession(env);
   const acquired = runBudget(["acquire", "UNIT", "--session", session, "--alias", "kfc", "--now", start], env);
   assert.equal(acquired.status, 0, acquired.stderr);
@@ -1155,7 +1305,7 @@ test("R31: extend records a distinct busy warning when the lease marker stays he
   assert.equal(runBudgetCli(["record", ledgerPath, startEvent], env).status, 0);
   writeFileSync(join(env.stateDir, "leases", "pool-a", "0.json.reclaiming"), "", "utf8");
 
-  const extend = JSON.stringify({ type: "extend", task_id: "U1", at: "2026-11-14T12:05:00Z", max_active_minutes: 50, reason: "More work." });
+  const extend = JSON.stringify({ type: "extend", task_id: "U1", at: new Date(Date.parse(start) + 300_000).toISOString(), max_active_minutes: 50, reason: "More work." });
   const extended = runBudgetCli(["record", ledgerPath, extend], env);
   assert.equal(extended.status, 0, extended.stderr);
   const task = readLedger(ledgerPath).tasks[0];
@@ -1166,7 +1316,7 @@ test("R31: extend records a distinct busy warning when the lease marker stays he
 
 test("R10 F3: record prints an event warning to stderr after Recorded", () => {
   const env = makeBudgetEnv();
-  const start = "2026-11-14T12:00:00Z";
+  const start = new Date().toISOString();
   const session = startSession(env);
   const acquired = runBudget(["acquire", "UNIT", "--session", session, "--alias", "kfc", "--now", start], env);
   assert.equal(acquired.status, 0, acquired.stderr);
@@ -1177,7 +1327,7 @@ test("R10 F3: record prints an event warning to stderr after Recorded", () => {
   assert.equal(runBudgetCli(["record", ledgerPath, startEvent], env).status, 0);
   assert.equal(runBudget(["release", lease, "--outcome", "done", "--now", start], env).status, 0);
 
-  const extend = JSON.stringify({ type: "extend", task_id: "U1", at: "2026-11-14T12:05:00Z", max_active_minutes: 50, reason: "More work." });
+  const extend = JSON.stringify({ type: "extend", task_id: "U1", at: new Date(Date.parse(start) + 300_000).toISOString(), max_active_minutes: 50, reason: "More work." });
   const extended = runBudgetCli(["record", ledgerPath, extend], env);
   assert.equal(extended.status, 0, extended.stderr);
   assert.match(extended.stdout, /Recorded extend/);
@@ -1200,6 +1350,19 @@ function spawnedLedgerResult(spawned) {
   const withoutFinalNewline = (text) => text.endsWith("\n") ? text.slice(0, -1) : text;
   return { exit: spawned.status, stdout: withoutFinalNewline(spawned.stdout), stderr: withoutFinalNewline(spawned.stderr) };
 }
+
+test("ledger check and status emit compact one-line JSON", () => {
+  const env = makeBudgetEnv();
+  writeRunningLedger(env.dir);
+  const check = runBudgetCli(["check", join(env.dir, "ledger.json"), "--now", "2026-01-01T10:05:00Z"], env);
+  assert.equal(check.status, 0, check.stderr);
+  assert.equal(check.stdout.trim().includes("\n"), false);
+  assert.equal(JSON.parse(check.stdout)[0].type, "request_checkpoint");
+  const status = runBudgetCli(["status", join(env.dir, "ledger.json"), "--now", "2026-01-01T10:05:00Z"], env);
+  assert.equal(status.status, 0, status.stderr);
+  assert.equal(status.stdout.trim().includes("\n"), false);
+  assert.equal(JSON.parse(status.stdout).tasks[0].id, "U1");
+});
 
 async function assertLedgerCliParity(args, setup = () => {}) {
   const cliEnv = makeBudgetEnv();

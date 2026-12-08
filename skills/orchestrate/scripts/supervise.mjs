@@ -13,8 +13,10 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { checkAlias, presetAliasModels, renameWithRetry, renewLease } from "./budget.mjs";
 import { sessionAliasModels, sessionSnapshot } from "./core/commands.mjs";
+import { readLease } from "./core/leases.mjs";
 import { isSameModel } from "./core/levels.mjs";
-import { Ask } from "./core/state.mjs";
+import { registerSessionLedger } from "./core/sessions.mjs";
+import { Ask, createContext } from "./core/state.mjs";
 
 const MINUTE_MS = 60_000;
 const REJECT_WINDOW_MINUTES = 2;
@@ -317,14 +319,48 @@ export async function checkStartBudget(ledger, event) {
   if (!hasManagedBudget(ledger) || event.type !== "start" || !isNonEmptyString(event.alias)) return undefined;
   const task = findTask(ledger, event.task_id);
   const sessionId = ledger.session ?? undefined;
+  const aliasModels = sessionId ? sessionAliasModels(sessionId) : presetAliasModels(ledger.preset);
+  if (event.lease !== undefined) return leaseAliasCheck(ledger, task, event, aliasModels);
   const aliasCheck = await checkAlias({
     presetName: sessionId ? undefined : ledger.preset,
     sessionId,
     alias: event.alias,
     role: task.packet.role,
   });
-  const aliasModels = sessionId ? sessionAliasModels(sessionId) : presetAliasModels(ledger.preset);
   return { ...aliasCheck, aliasModels };
+}
+
+function leaseAliasCheck(ledger, task, event, aliasModels) {
+  const context = createContext();
+  const lease = readLease(context, event.lease);
+  if (!lease || Date.parse(lease.expires_at) <= context.now) {
+    throw new Error(`${task.packet.id}: lease ${event.lease} is missing or expired`);
+  }
+  const holder = ledger.tasks.find((candidate) => candidate !== task
+    && ["running", "blocked"].includes(candidate.state)
+    && candidate.lease === event.lease);
+  if (holder) throw new Error(`${task.packet.id}: lease ${event.lease} is already held by ${holder.packet.id}`);
+  const mismatches = [
+    [Boolean(ledger.session) && lease.session !== ledger.session, `session ${lease.session}, expected ${ledger.session}`],
+    [lease.alias.toLowerCase() !== event.alias.toLowerCase(), `alias ${lease.alias}, expected ${event.alias}`],
+    [lease.role !== task.packet.role, `role ${lease.role}, expected ${task.packet.role}`],
+    [lease.task && lease.task !== event.task_id, `task ${lease.task}, expected ${event.task_id}`],
+  ].filter(([mismatch]) => mismatch).map(([, message]) => message);
+  if (mismatches.length > 0) {
+    throw new Error(`${task.packet.id}: lease ${event.lease} mismatch: ${mismatches.join("; ")}`);
+  }
+  return {
+    allowed: true,
+    approved: true,
+    fallback_eligible: true,
+    alias: lease.alias,
+    model: lease.model,
+    pool: lease.pool,
+    level: "ok",
+    source: "lease",
+    resets_at: null,
+    aliasModels,
+  };
 }
 
 function assertBudgetAllows(ledger, task, event, aliasCheck) {
@@ -849,6 +885,7 @@ export async function runLedgerCommand(argv, { cwd = process.cwd() } = {}) {
       if (rest.length === 0) throw new Error(`init needs at least one packet
 ${USAGE}`);
       writeJson(ledgerPath, createLedger(rest.map(readAtCwd), options), args[0]);
+      if (options.session) registerSessionLedger(createContext(), options.session, ledgerPath);
       stdout.push(`Initialized ${rest.length} task(s)`);
       return result(0);
     }
@@ -864,6 +901,8 @@ ${USAGE}`);
       ledger.tasks.push(...packets.map(createTask));
       if (options.preset && !ledger.preset) Object.assign(ledger, budgetFields(options));
       writeJson(ledgerPath, ledger, args[0]);
+      const sessionId = options.session ?? ledger.session;
+      if (sessionId) registerSessionLedger(createContext(), sessionId, ledgerPath);
       stdout.push(`Added ${packets.length} task(s)`);
       return result(0);
     }
@@ -883,11 +922,11 @@ ${USAGE}`);
       const ledger = readAtCwd(args[0]);
       const actions = supervise(ledger, nowArgument(args.slice(1)));
       writeJson(ledgerPath, ledger, args[0]);
-      stdout.push(JSON.stringify(actions, null, 2));
+      stdout.push(JSON.stringify(actions));
       return result(0);
     }
     if (command === "status" && args.length >= 1) {
-      stdout.push(JSON.stringify(ledgerStatus(readAtCwd(args[0]), nowArgument(args.slice(1))), null, 2));
+      stdout.push(JSON.stringify(ledgerStatus(readAtCwd(args[0]), nowArgument(args.slice(1)))));
       return result(0);
     }
     throw new Error(USAGE);

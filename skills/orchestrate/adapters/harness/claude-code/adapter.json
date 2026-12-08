@@ -30,5 +30,9 @@
     "profile": "completion-only",
     "wakeup": "completion"
   },
+  "usage": {
+    "reader": null,
+    "reason": "claude-code exposes no per-thread usage to this skill"
+  },
   "modelIdentity": "Read the provider and model ID from Claude Code system metadata, never self-identification."
 }

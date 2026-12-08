@@ -7,6 +7,7 @@ Multi-agent orchestration with an unconfigured base, optional pool-level budget 
 - **Routes roles by preset and mode.** The base supplies workflow and settings with host-native advisory dispatch. Optional user-local files under `presets/` and `pools.md` map orchestration roles (`RECON`, `RUNNER`, `UNIT`, `FEATURE`, `REVIEW`, `ARCH`, `JUDGE`, optional `ADVISE` and `ESCALATE`) to ordered model aliases.
 - **Enforces configured pool budgets and caps.** With pools, tracks machine-wide leases, reads provider usage via `adapters/`, resolves pool or model-key levels, and applies an explicit action when projected pace turns a pool off.
 - **Supervises packets and ledgers.** Validates delegation packets, enforces file write ownership and reviewer independence, and tracks attempt timeouts via `scripts/supervise.mjs`; base ledgers need no pools.
+- **Reports per-run metrics.** Harness adapters read orchestrator and child thread usage at release and report time; session closeout appends a run history row.
 
 ## Invoking
 
@@ -24,7 +25,7 @@ Leading words naming an existing preset or mode (`fast`, `balanced`, `cheap`, de
 
 ## Base, presets and resume
 
-With no preset files or registry, start returns `orchestrate: preset base (base), mode balanced (default)` plus an advisory warning. Read the result's `harness.notes` and dispatch host-native without acquire/release. Base has no route aliases, pool caps, usage readings, pace actions or budget enforcement; sessions and ledgers still work. A settings-only preset omits `POOLS`, `MODELS` and `ROUTES` and retains base advisory dispatch. A preset with routing tables layers them on the base workflow; presets never stack.
+With no preset files or registry, start returns `orchestrate: preset base (base), mode balanced (default)` plus an advisory warning. Follow the result's `harness.note` and dispatch host-native without acquire/release. Base has no route aliases, pool caps, usage readings, pace actions or budget enforcement; sessions and ledgers still work. A settings-only preset omits `POOLS`, `MODELS` and `ROUTES` and retains base advisory dispatch. A preset with routing tables layers them on the base workflow; presets never stack.
 
 Sessions and ledgers store a resolved base/preset/registry snapshot and `preset_hash`. Attaching when the hash changed asks whether to keep the original snapshot or start a new run; legacy sessions without a hash ask once. `session set --preset` and `!preset` explicitly resolve and store a new snapshot.
 
@@ -42,15 +43,15 @@ Registering the server as `orchestrate` exposes deferred tools named `mcp__orche
 
 | Tool | Arguments | Wrapped CLI command |
 | :--- | :--- | :--- |
-| `session` | `op`; start: `words`, `provider`, `model`; attach: `id`; set: `mode`, `preset` | `budget.mjs session start\|set\|end`; attach is server-side; start returns `harness` adapter details |
+| `session` | `op`; start: `words`, `provider`, `model`; attach/report: optional or required `id`; set: `mode`, `preset` | `budget.mjs session start\|set\|end` or `report`; start returns `harness.note` |
 | `acquire` | `role`, optional `alias`, `not_models`, `task`, `ttl_min`, `allow_fallback`, `pace`, `wait_s` | `budget.mjs acquire --session <bound>` |
-| `release` | `lease_id`, `outcome`, optional `until`, `reason`, `usage` | `budget.mjs release` |
+| `release` | `lease_id`, `outcome`, optional `until`, `reason`, `thread` | `budget.mjs release` |
 | `command` | `text` | `budget.mjs cmd --session <bound>` |
 | `status` | Optional `scope` = `session\|all`, `format` = `text\|json` | `budget.mjs status [--session <bound>] [--text]` |
 | `budget` | `op`, `pool`; trip: `kind`, optional `until`, `reason`; approve: optional `until` | `budget.mjs trip` or `approve --session <bound>` |
 | `ledger` | `op`; validate: `packet`; init/add: `ledger`, `packets`; record: `ledger`, `event`; check/status: `ledger`, optional `now` | `supervise.mjs validate\|init\|add\|record\|check\|status`; all paths absolute |
 
-`acquire` waits server-side for a cap slot up to the harness budget; pass `wait_s: 0` when other ready work exists. Tool exits 0, 2 and 3 return `isError: false`; exit 1 and gate or argument refusals return true.
+`acquire` waits server-side for a cap slot up to the harness budget; pass `wait_s: 0` when other ready work exists. Distant retries return immediately. Ok omits default `fallback`, `skipped`, `waited_s` and `next`. Tool exits 0, 2 and 3 return `isError: false`; exit 1 and gate or argument refusals return true.
 
 ## Liveness and versions
 
@@ -178,9 +179,10 @@ All examples run `node scripts/...` from the skill directory and require Node 22
 | `session start [words...] [--provider <id>] [--model <id>]` | Start a session and return id, header, routes and preset pools; named, detected, default, then base resolution; an unknown configured preset ASKs | `/orchestrate [preset] [mode]` |
 | `session set --session <id> [--mode <m>] [--preset <p>]` | Update mode or preset (`--preset` alone clears any pause) | `!mode`, `!preset` |
 | `session resume --session <id>` | Clear an active session pause; chosen blocked options already lift it | `!resume` |
-| `session end --session <id>` | Delete the session file (live leases remain until released or expired) | `-` |
+| `session end --session <id>` | Close out ledgers, release terminal-task leases, return unfinished `invariant`, and append a run history row | `-` |
+| `report [--session <id>] [--text]` | Report active or ended run metrics; defaults to newest active session, else newest run | `session` op `report` |
 | `acquire <ROLE> --session <id> [--alias <a>] [--not-model <m>]... [--task <id>] [--ttl <min>] [--allow-fallback] [--pace <fallback\|force>]` | Claim the first allowed route alias with a free slot; `pace` carries out an ask choice | `-` |
-| `release <lease_id> --outcome <done\|failed\|cancelled\|rate_limit\|quota> [--until <ISO>] [--reason <text>] [--usage <json>]` | Release a lease, write any `quota` or `rate_limit` trip, and append optional finite-number usage such as `{"input":1200,"output":350}` to history. Unknown/mismatched leases return `released:false`, `reason:"not found"` and never trip; busy slots return `reason:"busy"`; both warn and exit 0. For a real provider refusal without a lease, use `trip` | `-` |
+| `release <lease_id> --outcome <done\|failed\|cancelled\|rate_limit\|quota> [--until <ISO>] [--reason <text>] [--thread <id>]` | Release a lease, write any `quota` or `rate_limit` trip, and append adapter-read child usage to history. Unknown/mismatched leases return `released:false`, `reason:"not found"` and never trip; busy slots return `reason:"busy"`; both warn and exit 0. For a real provider refusal without a lease, use `trip` | `-` |
 | `check <alias> <ROLE> (--session <id> \| --preset <name>)` | Inspect `{allowed, approved, fallback_eligible, alias, model, pool, level, source, reason, resets_at, warnings}` without claiming a slot; exit 3 when disallowed. Never use before dispatch; acquire decides | `-` |
 | `status [--session <id>] [--text]` | Show pools, windows, trips, overrides, approvals, leases, and sessions | `!status`, `!status all` |
 | `set <target> <ok\|save\|reserve\|off\|force> [--here --session <id>] [--for <n><m\|h\|d> \| --until <reset\|cleared\|ISO>] [--reason <text>]` | Write an override. Global force lifts pace for every session and requires `--for` or `--until reset`; `--here` lifts pause. Ordinary global replacement requires equal-or-stricter level and equal-or-later expiry | `!budget <target> <level> ...` |
@@ -236,9 +238,10 @@ Session results: start returns `{session, header, args, preset, preset_source, m
 | `ORCHESTRATE_REGISTRY` | Environment override for `pools.md`; an explicitly configured missing file is an error naming this variable. |
 | `~/.orchestrate-state/v2` | Machine-wide v2 state (`overrides/`, `trips/`, `approvals/`, `leases/<pool>/`, `sessions/`, `heartbeats/`). |
 | `ORCHESTRATE_STATE_DIR` | Environment override for the v2 state directory. |
-| `~/.orchestrate-state/history` | Default location (with the default state dir): monthly `samples-YYYY-MM.jsonl` and `leases-YYYY-MM.jsonl` streams plus `sampler-state.json` and `estimates.json`; kept outside the v2 state dir. |
+| `~/.orchestrate-state/history` | Default location (with the default state dir): monthly `samples-YYYY-MM.jsonl`, `leases-YYYY-MM.jsonl` and `runs-YYYY-MM.jsonl` streams plus `sampler-state.json` and `estimates.json`; kept outside the v2 state dir. |
 | `ORCHESTRATE_HISTORY_DIR` | Environment override for the usage history directory; otherwise `history` beside the state dir. |
 | `ORCHESTRATE_T3_CACHE_DIR` | Environment override for T3 usage cache files read by `adapters/t3.mjs` (default `~/.t3/caches`). |
+| `ORCHESTRATE_T3_STATE_DB` | Environment override for the read-only T3 thread-usage database (default `~/.t3/userdata/statev2.sqlite`). |
 
 ## Settings
 
@@ -246,7 +249,7 @@ Thresholds, lease TTLs, the cheap-session share, the MCP wait budget, trivial-ta
 
 ## Adding a preset or adapter
 
-Start from `assets/preset.example.md`, `assets/pools.example.md` and `assets/detect.example.json`. Add usage readers as `adapters/<name>.mjs` exporting `readUsage(source, { now, signal })`; add harnesses as `adapters/harness/<id>/` folders. Run `node scripts/resolve.mjs` to validate routing. See [references/maintain.md](references/maintain.md) for both adapter contracts and all configuration grammar.
+Start from `assets/preset.example.md`, `assets/pools.example.md` and `assets/detect.example.json`. Add usage readers as `adapters/<name>.mjs` exporting `readUsage(source, { now, signal })` and optionally `readThreadUsage(threadId, { since, until })`; add harnesses as `adapters/harness/<id>/` folders with a `usage` reader declaration. Run `node scripts/resolve.mjs` to validate routing. See [references/maintain.md](references/maintain.md) for both adapter contracts and all configuration grammar.
 
 User-local `presets/`, `pools.md` and `<skill dir>/references/models.md` are not shipped. A mirror sync from this repo to an installed skill can delete them: back them up first or use `ORCHESTRATE_PRESETS_DIR` and `ORCHESTRATE_REGISTRY` outside the skill. Keep model notes outside mirrored references as well.
 

@@ -1,5 +1,5 @@
 // Pool budget state and decisions: sessions, levels, machine-wide leases, overrides, trips, approvals.
-// Usage: node budget.mjs <session|acquire|release|check|status|set|clear|trip|untrip|approve|migrate|cmd> [arguments]
+// Usage: node budget.mjs <session|acquire|release|check|status|report|set|clear|trip|untrip|approve|migrate|cmd> [arguments]
 // JSON on stdout. Exit 1: ERROR on stderr. Exit 2: ASK ({"ask", "candidates"}). Exit 3: not dispatchable, JSON still on stdout.
 // The logic lives in core/; harness-specific usage readers live in ../adapters/.
 
@@ -25,6 +25,7 @@ import {
 } from "./core/commands.mjs";
 import { renewLease as renewLeaseFile } from "./core/leases.mjs";
 import { migrateState } from "./core/migrate.mjs";
+import { reportSession } from "./core/report.mjs";
 import { Ask, MINUTE_MS, createContext } from "./core/state.mjs";
 
 export { checkAlias, presetAliasModels, sessionPresetName } from "./core/commands.mjs";
@@ -40,13 +41,13 @@ export function renewLease(leaseId, options, contextOptions = {}) {
 const EXIT_ASK = 2;
 const EXIT_NOT_DISPATCHABLE = 3;
 const VALUE_FLAGS = [
-  "session", "preset", "now", "mode", "provider", "model", "for", "until", "reason", "kind", "outcome", "task", "ttl", "alias", "from", "usage", "pace",
+  "session", "preset", "now", "mode", "provider", "model", "for", "until", "reason", "kind", "outcome", "task", "ttl", "alias", "from", "thread", "pace",
 ];
 const REPEATABLE_FLAGS = ["not-model"];
 const BOOLEAN_FLAGS = ["here", "text", "allow-fallback", "dry-run"];
-const USAGE = "Usage: node budget.mjs <session|acquire|release|check|status|set|clear|trip|untrip|approve|migrate|cmd> ...";
+const USAGE = "Usage: node budget.mjs <session|acquire|release|check|status|report|set|clear|trip|untrip|approve|migrate|cmd> ...";
 const SESSION_COMMANDS = ["start", "set", "resume", "end"];
-const POSITIONAL_COUNTS = { acquire: 1, release: 1, check: 2, status: 0, set: 2, clear: 1, trip: 1, untrip: 1, approve: 1, migrate: 0 };
+const POSITIONAL_COUNTS = { acquire: 1, release: 1, check: 2, status: 0, report: 0, set: 2, clear: 1, trip: 1, untrip: 1, approve: 1, migrate: 0 };
 
 function validatePositionals(command, positional) {
   if (command === "cmd" || (command === "session" && positional[0] === "start")) return;
@@ -118,28 +119,18 @@ function runAcquire(context, positional, flags) {
   });
 }
 
-function parseReleaseUsage(text) {
-  if (text === undefined) return null;
-  const invalid = () => new Error("--usage must be a JSON object whose values are finite numbers");
-  let usage;
-  try {
-    usage = JSON.parse(text);
-  } catch {
-    throw invalid();
-  }
-  if (usage === null || typeof usage !== "object" || Array.isArray(usage)) throw invalid();
-  if (!Object.values(usage).every((value) => typeof value === "number" && Number.isFinite(value))) throw invalid();
-  return usage;
-}
-
 function runCommand(context, command, positional, flags) {
   const [first, second] = positional;
   const here = flags.here === true;
   if (command === "session") return runSession(context, positional, flags);
   if (command === "acquire") return runAcquire(context, positional, flags);
-  if (command === "release") return release(context, { leaseId: first, outcome: flags.outcome, until: flags.until, reason: flags.reason, usage: parseReleaseUsage(flags.usage) });
+  if (command === "release") return release(context, { leaseId: first, outcome: flags.outcome, until: flags.until, reason: flags.reason, thread: flags.thread });
   if (command === "check") return check(context, { alias: first, role: second, sessionId: flags.session, presetName: flags.preset });
   if (command === "status") return status(context, { sessionId: flags.session });
+  if (command === "report") {
+    if (flags.text) throw new Error("report does not accept --text");
+    return reportSession(context, { sessionId: flags.session }).then((result) => ({ result }));
+  }
   if (command === "set") {
     return setOverride(context, { target: first, level: second, here, sessionId: flags.session, for: flags.for, until: flags.until, reason: flags.reason });
   }

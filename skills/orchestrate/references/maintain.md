@@ -41,6 +41,19 @@ Base workflow and built-in settings always apply. A routing preset declares `POO
 
 POOLS becomes `| Pool | Level | Ahead | Notes |`: Level is this preset's ceiling. `Ahead` is optional: `ask`, `fallback`, `wait`, `force`, or `-` to inherit. Every POOLS pool must exist in the registry. MODELS gains optional `Tier`, an integer 1 (strongest) to 3 (cheapest); missing means 3. ROUTES is unchanged. Every MODELS pool must be in the preset's POOLS; every ROUTES alias in MODELS; ADVISE and ESCALATE routes optional.
 
+### Model cell
+
+The MODELS `Model` cell is resolved at session start against the models the provider's adapter reports (`discover`, below).
+
+| Cell | Meaning |
+| :--- | :--- |
+| `claude-opus-5-5` | Pin: an id or alias the provider offers; kept even when a newer family member exists (note `newer <id> available`). A pin not offered falls back to the newest in its family with a warning. |
+| `opus`, `opus@latest` | Newest offered version of family `opus` for this row's provider. |
+| `opus@>=5.5` | Newest member with version >= 5.5. |
+| `opus@5.5` | Exactly version 5.5. |
+
+Family and version come from `parseModelId` (`scripts/core/discovery.mjs`): vendor prefix and namespace dropped, `claude-opus-5-5` is family `opus` version 5.5, an 8-digit token is a snapshot (tie-break only). The family before `@` has no digits; the part after is `latest`, `>=<version>` or `<version>`; a malformed cell fails preset load. A family with no match leaves the alias `off` (reason `model not discovered`) so routes fall through. Unknown option keys or values are dropped with a warning where the adapter lists option descriptors. A provider no adapter answers keeps its literal cell. The snapshot stores resolved ids; the preset hash covers the unresolved cells, so a new model release neither changes a running session nor triggers a resume ASK. A registry MODEL WINDOWS or COSTS row keyed by family or the cell (`fable`) still binds to the resolved id.
+
 Pace fallback accepts only an equal or lower tier number. Tier belongs to the MODELS row, not its route position.
 
 Edit user-local `presets/*.md` directly; start from `assets/preset.example.md` and rerun the validator:
@@ -94,8 +107,16 @@ Preset-scoped keys (registry default; a preset file may carry its own `SETTINGS`
 
 - `adapters/<name>.mjs` exports `async function readUsage(source, { now, signal })` returning `{ checked_at: ISO, windows: [{ id, used_percent, resets_at?, window_minutes? }] }`, or `null` when the source is absent. `window_minutes` is the window's length in minutes and enables the pace clock (Window level, below); `adapters/t3.mjs` maps `windowDurationMins` to it.
 - The adapter owns its settings and defaults (env vars); the core passes no credentials or paths. It must not block synchronously.
+- Harness usage readers additionally export `readThreadUsage(threadId, {since, until})`. The T3 reader opens `$ORCHESTRATE_T3_STATE_DB`, else `~/.t3/userdata/statev2.sqlite`, read-only and returns per-turn tokens, tool calls and incomplete count, or null when unavailable.
 - `signal` is an `AbortSignal` the core aborts at the timeout (3000 ms, `ADAPTER_TIMEOUT_MS`); an adapter may ignore it or use it to cancel work.
 - A missing adapter file, a throw, a timeout, `null` or an invalid shape makes that source unknown and adds a warning naming adapter and source. After writing output the CLIs exit explicitly, so a timed-out adapter's pending handles cannot hold the process.
+
+### Discovery
+
+An adapter may also export `async function discover(provider, { signal })` returning `null` (nothing to say about this provider) or `{ source, checked_at, kind: "catalogue" | "aliases", models: [{ id, aliases: [], options: { <id>: [values] | "boolean" } }], reason? }`. `catalogue` lists every offered id; `aliases` lists family names only (the harness picks the version, so constraints cannot be checked and warn). An empty `models` with a `reason` means the provider is known but unusable. Adapters are asked in order `t3`, `claude-code`; the first non-null answer wins, once per provider per session start, with the same 3000 ms timeout and warning handling as `readUsage`. Return no account fields.
+
+- `adapters/t3.mjs` reads `<ORCHESTRATE_T3_CACHE_DIR or ~/.t3/caches>/<provider>.json`; usable means `enabled`, `status` ready and `auth.status` authenticated. It reads only the instance, status, checkedAt and model slug, alias and option-descriptor fields.
+- `adapters/claude-code.mjs` answers `claude`, `anthropic` and `claudeAgent` with `opus`, `sonnet`, `haiku`, `fable`; `ANTHROPIC_DEFAULT_<FAMILY>_MODEL` replaces that alias with the concrete id.
 
 ### Add an adapter
 
@@ -105,18 +126,19 @@ Preset-scoped keys (registry default; a preset file may carry its own `SETTINGS`
 
 ## Harness adapters
 
-Each harness is a folder `adapters/harness/<id>/` containing `adapter.json` and `note.md`, plus optional `register.mjs`. The six-field contract is:
+Each harness is a folder `adapters/harness/<id>/` containing `adapter.json` and `note.md`, plus optional `register.mjs`. The seven-field contract is:
 
 - `identify`: `clientNames`, environment `env` rules and model-visible `tools`; generic has empty identifiers. `identify.tools` is model-facing: before dispatching a path, the model confirms its listed tools exist. Validation does not select or expose tools.
 - `dispatch`: a selection rule and paths describing tool, model, options, isolation, stop, continuation and timeout translation.
 - `report`: supervision `profile` (`activity` or `completion-only`) and `wakeup` semantics.
 - `modelIdentity`: the metadata source for provider, model and options; never self-identification.
 - `session`: transport `keyEnv`, `toolTimeoutMs` and `waitBudgetMs`.
+- `usage`: `reader` names `adapters/<reader>.mjs` for per-thread metrics, or is null with `reason` explaining why the host exposes none.
 - `registration`: optional `register.mjs` exports `registration()` and `instructions()`, plus optional `detect(env)` for installer selection. Other folders use the generic stdio registration.
 
 `adapter.json` also carries `id` and a unique numeric `priority`; `id` equals the folder. Environment rules contain `name` and exactly one of `equals` or `present:true`. `note.md` is the model-facing dispatch note returned by session start and stays under the docs-test word cap.
 
-Server detection is per block: session adapter = explicit `--harness`, then MCP `clientInfo.name` against `clientNames`, then generic; an unknown explicit id warns and uses generic. Dispatch surface = the highest-priority adapter with a matching environment rule, else the session adapter. `session start` and `session attach` return `harness: {session, surface, source, surfaceSource, notes, profile, dispatch}`. The model confirms note-selected tools are available and follows generic semantics for unavailable paths.
+Server detection is per block: session adapter = explicit `--harness`, then MCP `clientInfo.name` against `clientNames`, then generic; an unknown explicit id warns and uses generic. Dispatch surface = the highest-priority adapter with a matching environment rule, else the session adapter. Start returns `harness: {id, profile, note}`; attach returns full detection and dispatch details. The session file persists the session adapter id and `host_thread` from its `keyEnv`. The model confirms note-selected tools are available and follows generic semantics for unavailable paths.
 
 Add a harness by adding its folder, adapter data, note, optional registration module and tests. The server and installer enumerate folders; usage readers and budget routing need no edits. `adapters/<name>.mjs` remains the separate usage-source contract bound by the registry Usage column.
 
@@ -144,7 +166,7 @@ Version = sha256 over sorted relative paths and contents of `scripts/**/*.mjs`, 
 - `trips/<pool or pool:model>.json`: `{schema, level:"off", at, until, kind:"quota"|"rate_limit", strikes, reason}`
 - `approvals/<pool>.json`: `{schema, at, until}`
 - `leases/<pool>/<slot>.json`: `{schema, lease_id, pool, slot, session, alias, model, options, role, task, usage_at_acquire, acquired_at, expires_at}`
-- `sessions/<id>.json`: `{schema, id, preset, mode, resolved, preset_hash, harness?, created_at, updated_at, overrides: {<key>: {level, set_at, expires_at, duration}}, approvals?: {<pool>: {at, until}}, pace_ahead?, paused: null|{at, role, reason, resume_at, blocked?, pace?, options}}`. `resolved` snapshots base/preset/registry routing and settings. Attach asks keep-original or start-new when `preset_hash` changes; legacy sessions without it ask once. `session set --preset` and `!preset` store a fresh snapshot. Session override levels include `ok` and `force`; overrides store and show `duration` like global ones. `pace_ahead` is the session's `!pace` choice; `default` deletes it. Pause `options` and pace detail return with a `paused` result; `approvals` appears with the first session-scoped approval.
+- `sessions/<id>.json`: `{schema, id, preset, mode, resolved, preset_hash, harness?: {id, key?, host_thread}, ledgers?, created_at, updated_at, overrides: {<key>: {level, set_at, expires_at, duration}}, approvals?: {<pool>: {at, until}}, pace_ahead?, paused: null|{at, role, reason, resume_at, blocked?, pace?, options}}`. `resolved` snapshots base/preset/registry routing and settings. Attach asks keep-original or start-new when `preset_hash` changes; legacy sessions without it ask once. `session set --preset` and `!preset` store a fresh snapshot. Session override levels include `ok` and `force`; overrides store and show `duration` like global ones. `pace_ahead` is the session's `!pace` choice; `default` deletes it. Pause `options` and pace detail return with a `paused` result; `approvals` appears with the first session-scoped approval.
 
 A pause whose `resume_at` is set ends at `resume_at`, ignored on read like other expiries; `resume_at: null` stays until lifted.
 
@@ -156,7 +178,7 @@ Before creating a session, `session start` deletes expired overrides, quota trip
 
 ## Usage history
 
-History lives in `$ORCHESTRATE_HISTORY_DIR`, else in `history` beside the state dir (`~/.orchestrate-state/history` next to the default `v2`, so a run with only `ORCHESTRATE_STATE_DIR` set never touches the real history dir), outside state cleanup and migration. Monthly UTC JSON Lines files `leases-YYYY-MM.jsonl` and `samples-YYYY-MM.jsonl` contain one object per line with `v: 1` and ISO `at`. Appends are best-effort: failures warn without changing a budget command's outcome or exit code. Reads skip blank, torn, and interleaved invalid lines. Session start and each sampler run delete only these two stream types when their month is more than `HISTORY_RETENTION_MONTHS` (3) whole months before the current UTC month.
+History lives in `$ORCHESTRATE_HISTORY_DIR`, else in `history` beside the state dir (`~/.orchestrate-state/history` next to the default `v2`, so a run with only `ORCHESTRATE_STATE_DIR` set never touches the real history dir), outside state cleanup and migration. Monthly UTC JSON Lines files `leases-YYYY-MM.jsonl`, `samples-YYYY-MM.jsonl` and `runs-YYYY-MM.jsonl` contain one object per line with `v: 1` and ISO `at`. Appends are best-effort: failures warn without changing a budget command's outcome or exit code. Reads skip blank, torn, and interleaved invalid lines. Session start and each sampler run delete only these three stream types when their month is more than `HISTORY_RETENTION_MONTHS` (3) whole months before the current UTC month.
 
 Lease records:
 
@@ -164,7 +186,8 @@ Lease records:
 - Acquire wait: `{v, at, event:"wait", session, role, pools, retry_at, waited_s, pace_action?, action_source?}`. `pools` contains full pools (empty for pace wait). `waited_s` is the blocking MCP cap wait; CLI waits record 0, and immediate pace waits also record 0.
 - Pace ask: `{v, at, event:"pace_ahead", session, role, alias, pool, level_until, waited_s:0, pace_action, action_source}`.
 - Acquire blocked: `{v, at, event:"blocked", session, role, blockers:[{alias, pool, level, source}], resume_at}`. Paused results write nothing.
-- Release: `{v, at, event:"release", lease_id, pool, model, role, alias, session, outcome, held_min, usage}`. `held_min` has one decimal. `usage` is null or the object from `release --usage '<json>'`; every value must be a finite number. Unknown leases write nothing.
+- Release: `{v, at, event:"release", lease_id, pool, model, role, task, alias, session, outcome, held_min, thread, usage, usage_source}`. `held_min` has one decimal. The adapter reads `usage` for `thread` from lease acquisition; no thread, reader or data gives null and a reason without failing release. Unknown leases write nothing.
+- Run: `{v, at, event:"run", session, preset, mode, harness, host_thread, started_at, ended_at, ledgers, tasks, attempts, invariant}`. Session end appends this after closeout releases; task counts cover every ledger state and attempts sum ledger attempts.
 
 `node <skill dir>/scripts/sample.mjs [--now ISO] [--dry-run]` reads every distinct registry usage source through its adapter with the core timeout and validation. It reads `leases/<pool>/*.json` directly and counts a lease only when `expires_at` is after now. It never calls `listLeases`, `cleanupState`, or the session lock, and never creates, renames, or deletes anything under the state dir. `history/sampler-state.json` atomically tracks each source's last `checked_at`, each window's last usage and reset, and `processed_releases`; a missing or malformed file starts fresh. A source produces records only when `checked_at` advances. After sampling, the learner reads `leases-*.jsonl` and `samples-*.jsonl` and updates `history/estimates.json` (`{v:1, entries: {"<pool>:<model>|<options>": {<window>: {samples, estimate}}}}`, keeping the last 3 clean deltas and using `max`). A release yields a clean delta (`settled_used - acquire_used`) only when it has a `usage_at_acquire` snapshot, a settled window sample sits `>= stale_minutes` and `<= 6` hours after release in the acquire snapshot's window, no `reset` record occurred between acquire and sample, no overlapping lease held the same pool during `[acquired_at, settled_at]`, and the delta is non-negative. Windows match by `sameResetsAt` (`<= 60` s), or when the snapshot has null `resets_at` and the sampled window started at or after `acquired_at - 60 s`. Estimates resolve in order: declared `COSTS` `pool:model`, declared `COSTS` `pool`, learned exact `<pool>:<model>|<options>`, max learned across option variants of `<pool>:<model>`, else `0`. Missing `history/estimates.json` is silent and returns `0`; malformed or unreadable warns once per command naming `estimates.json` and returns `0`.
 
@@ -260,7 +283,11 @@ With `--session`, `status` lists only that session preset's pools and warnings o
 
 JSON stdout is compact, one line; `status --text` stays human-formatted. `session set` returns `{session, header, preset, mode}`, plus `settings` with `--preset` or `!preset`. A blocked result lists each refused alias once in `blocked`, and `skipped` contains `--not-model` exclusions and full pools; `ok` results include passed-over blockers in `skipped` (`{alias, pool, level, source, reason}`) alongside exclusions and full pools. When an earlier alias hit a full pool and a later candidate has claim estimate `>= pace_save_gap`, the overflow guard stops walking and returns `wait`. `paused` carries `options` once.
 
-Acquire results: ok = `{status:"ok", lease_id, alias, pool, provider, model, options, level, source, projected_percent?, expires_at, fallback, skipped, forced?, pace?, next?}`; cap wait = `{status:"wait", retry_at, holders:[{pool, session, alias, role, expires_at}], skipped}`; blocked = `{status:"blocked", role, blocked, skipped, resume_at, options}`; paused = `{status:"paused", paused:{..., options}}`. Pace wait and pace-ahead shapes are under Pace-ahead actions. MCP adds `waited_s` and `next` where the core did not already supply them.
+Acquire results: ok = `{status:"ok", lease_id, alias, pool, provider, model, options, level, source, projected_percent?, expires_at, fallback?, skipped?, forced?, pace?, next?}`; default fallback and empty skipped are omitted, and MCP ok omits `waited_s` and `next`; cap wait = `{status:"wait", retry_at, holders:[{pool, session, alias, role, expires_at}], skipped}`; blocked = `{status:"blocked", role, blocked, skipped, resume_at, options}`; paused = `{status:"paused", paused:{..., options}}`. Pace wait and pace-ahead shapes are under Pace-ahead actions. MCP adds `waited_s` and `next` where the core did not already supply them.
+
+## Run reports
+
+`mcp__orchestrate__session` op `report` accepts optional `id` (default bound session); `budget.mjs report [--session <id>]` defaults to the newest active session, else newest run. Active reports use the session file and now; ended reports use the `runs` row. Compact JSON contains `{session, wall_s, orchestrator, children, tasks, invariant, usage_source}`. The harness reader supplies orchestrator turns and tool calls between run boundaries; lease history supplies child dispatches, releases, waits and adapter-read usage. Missing orchestrator data is null with `usage_source` explaining why.
 
 ## Migrating v1 state
 

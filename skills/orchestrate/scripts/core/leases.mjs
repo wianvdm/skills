@@ -300,7 +300,7 @@ function reclaimBlocksSlot(context, pool, slot) {
 }
 
 function newLease(context, request, slot) {
-  const { pool, session, alias, model, role, task, ttlMinutes, options = "", usageAtAcquire = [] } = request;
+  const { pool, session, alias, model, model_spec = null, role, task, ttlMinutes, options = "", usageAtAcquire = [] } = request;
   return {
     schema: SCHEMA_VERSION,
     lease_id: `${pool}.${slot}.${randomBytes(LEASE_ID_BYTES).toString("hex")}`,
@@ -309,6 +309,7 @@ function newLease(context, request, slot) {
     session,
     alias,
     model,
+    ...(model_spec ? { model_spec } : {}),
     role,
     options,
     task: task ?? null,

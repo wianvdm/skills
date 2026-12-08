@@ -25,10 +25,10 @@ Goal: best outcome, shortest critical path, lowest quota; idle capacity never ju
    - Weight: light = [RECON] [RUNNER]; core = [UNIT] [FEATURE] [REVIEW]; heavy = [ARCH] [JUDGE] [ADVISE] [ESCALATE].
    - Aliases: MODELS only.
    - Levels, per alias: ok = all; save = core/heavy; reserve = heavy with approval; off = none. Preset Level is the ceiling; global overrides and trips only tighten. Usage only turns a pool off: pace-ahead (`pace`) or hard `off_percent`. `here` replaces the session ceiling (`ok` included) without beating global overrides or trips; `force` also lifts pace. Machine state: `references/budget.md`.
-   - Configured pools: call `mcp__orchestrate__acquire` before every dispatch; dispatch per the active adapter note; call `mcp__orchestrate__release` after with `lease_id` and `outcome` = `done|failed|cancelled|rate_limit|quota`. Quota and rate_limit write trips. Other hosts expose these tools under server `orchestrate`.
+   - Configured pools: call `mcp__orchestrate__acquire` before every dispatch, with ledgered `task` = packet id; dispatch per `harness.note`; call `mcp__orchestrate__release` after with `lease_id`, `outcome` = `done|failed|cancelled|rate_limit|quota`, and the host-returned child `thread`. Never type usage. Quota and rate_limit write trips.
    - Base: dispatch host-native per the active adapter note without acquire/release; disclose unavailable budget enforcement.
    - CLI fallback: `scripts/budget.mjs` runs configured-pool operations (`references/budget.md`).
-   - Configured leases: release unrun/interrupted dispatches `cancelled`; ledgered acquires pass `ttl_min` = packet `max_active_minutes`. Clear dead leases through `mcp__orchestrate__status`, then `cancelled` release. Finish with `mcp__orchestrate__session` op `end`.
+   - Configured leases: release unrun/interrupted dispatches `cancelled`; ledgered acquires pass `ttl_min` = packet `max_active_minutes`. Clear dead leases through `mcp__orchestrate__status`, then `cancelled` release. Finish with `mcp__orchestrate__session` op `end`, which returns `invariant`.
    - Acquire: pass `wait_s` = 0 with ready work. `wait`: dispatch ready work; if none runs, tell the user `retry_at` and end the turn. `blocked`/`paused`/`pace_ahead`: stop dispatches, let running agents finish, ask once with options. Relay pace `next` in one line. Non-first route alias: tell the user which and why from `skipped` or `pace`. Chosen options except wait lift pause; never resume afterward. `!resume` continues without the role; `wait until <resume_at>` (pace: `level_until`) leaves pause and ends the turn. Blocked fallback needs consent: re-run with `allow_fallback` = true; record `"fallback": true` only when returned.
    - Difficulty: high may justify a higher-capability allowed alias; fix an unfixed contract first.
    - Risk: high requires isolation where supported and independent [REVIEW], never a larger time budget by itself.
@@ -50,7 +50,7 @@ Goal: best outcome, shortest critical path, lowest quota; idle capacity never ju
    - Contracts first: no implementation dispatch against an unfixed contract.
    - Floor: one coherent, verifiable outcome; even a short brief needs essential context.
    - Modes: balanced = useful independent work. fast adds concurrency and useful independent [RECON]/[ARCH]. cheap splits only at module seams. None reorder dependencies or skip [REVIEW].
-   - Packets entering the ledger: validate each with `mcp__orchestrate__ledger` op `validate` (`packet` absolute), then op `init`, or `add` for later plans (`ledger` and `packets` absolute), before dispatch. `init` and `add` bind the session automatically. Resolve validation errors instead of bypassing them. CLI equivalents: `references/supervision.md`.
+   - Packets entering the ledger: `mcp__orchestrate__ledger` op `init`, or `add` for later plans (`ledger` and `packets` absolute), validates and binds the session before dispatch. Resolve validation errors instead of bypassing them. CLI equivalents: `references/supervision.md`.
 
 4. DELEGATION PACKET (all the subagent sees)
    Required:

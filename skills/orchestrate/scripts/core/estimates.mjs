@@ -3,6 +3,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { bindsModel, parseModelSpec } from "./discovery.mjs";
 import { readHistory } from "./history.mjs";
 import { HOUR_MS, MINUTE_MS, isObject, registryOf, renameWithRetry, settingsOf, toIso, warn } from "./state.mjs";
 
@@ -94,23 +95,29 @@ export function readEstimates(context) {
   return context.estimates;
 }
 
-function declaredCost(context, { pool, model }, windowId) {
+function declaredCost(context, { pool, model, model_spec = null }, windowId) {
   const costs = registryOf(context).costs ?? [];
   if (model) {
-    const shortModel = normalizeModelName(pool, model).toLowerCase();
-    const byModel = costs.find((row) => row.pool === pool && row.model === shortModel && row.window === windowId);
+    const shortModel = normalizeModelName(pool, model);
+    const byModel = costs.find((row) => row.pool === pool && row.model && bindsModel(row.model, shortModel, model_spec) && row.window === windowId);
     if (byModel) return byModel.points;
   }
   const byPool = costs.find((row) => row.pool === pool && row.model === null && row.window === windowId);
   return byPool ? byPool.points : null;
 }
 
-function learnedEstimate(context, { pool, model, options = "" }, windowId) {
+function learnedEstimate(context, { pool, model, model_spec = null, options = "" }, windowId) {
   const entries = readEstimates(context);
   if (!model) return null;
   const exactKey = estimateKey(pool, model, options);
   const exact = entries[exactKey]?.[windowId];
   if (exact && Number.isFinite(exact.estimate)) return exact.estimate;
+  if (model_spec) {
+    const parsedSpec = parseModelSpec(model_spec);
+    const specModel = parsedSpec.kind === "constraint" ? parsedSpec.family : parsedSpec.text;
+    const bySpec = entries[estimateKey(pool, specModel, options)]?.[windowId];
+    if (bySpec && Number.isFinite(bySpec.estimate)) return bySpec.estimate;
+  }
   const prefix = `${pool}:${normalizeModelName(pool, model).toLowerCase()}|`;
   const variants = Object.entries(entries)
     .filter(([key]) => key.startsWith(prefix))
@@ -126,26 +133,26 @@ export function estimateOf(context, claim, windowId) {
   return declared ?? learned ?? 0;
 }
 
-export function boundWindowIdsFor(context, pool, model = null) {
+export function boundWindowIdsFor(context, pool, model = null, modelSpec = null) {
   const registry = registryOf(context);
   const poolRow = registry.pools.find((row) => row.pool === pool);
   const poolIds = (poolRow?.usage?.windows ?? []).map((entry) => entry.id);
   if (!model) return poolIds;
-  const shortModel = normalizeModelName(pool, model).toLowerCase();
+  const shortModel = normalizeModelName(pool, model);
   const modelIds = registry.modelWindows
-    .filter((entry) => entry.pool === pool && entry.model.toLowerCase() === shortModel)
+    .filter((entry) => entry.pool === pool && bindsModel(entry.model, shortModel, modelSpec))
     .flatMap((entry) => entry.usage?.windows.map((window) => window.id) ?? []);
   return [...new Set([...poolIds, ...modelIds])];
 }
 
 export function maxClaimEstimate(context, row) {
   if (!row?.pool) return 0;
-  const ids = boundWindowIdsFor(context, row.pool, row.model);
+  const ids = boundWindowIdsFor(context, row.pool, row.model, row.model_spec);
   if (ids.length === 0) {
     readEstimates(context);
     return 0;
   }
-  const claim = { pool: row.pool, model: row.model, options: row.options ?? "" };
+  const claim = { pool: row.pool, model: row.model, model_spec: row.model_spec, options: row.options ?? "" };
   return Math.max(0, ...ids.map((id) => estimateOf(context, claim, id)));
 }
 
@@ -199,9 +206,9 @@ function buildLeaseIntervals(leases) {
   return { acquires, releases, byPool };
 }
 
-function matchesWindowSample(sample, { pool, shortModel, windowId }) {
+function matchesWindowSample(sample, { pool, shortModel, spec, windowId }) {
   if (sample.pool !== pool || sample.window !== windowId) return false;
-  return sample.model === null || String(sample.model).toLowerCase() === shortModel;
+  return sample.model === null || bindsModel(String(sample.model), shortModel, spec);
 }
 
 function hasResetBetween(samples, match, fromMs, toMs) {
@@ -215,7 +222,7 @@ function hasResetBetween(samples, match, fromMs, toMs) {
 function evaluateSnapshot(snap, { acquire, acquiredMs, releasedMs, settleMs, samples, now }) {
   if (!Number.isFinite(snap?.used)) return { status: "skip" };
   const shortModel = normalizeModelName(acquire.pool, acquire.model).toLowerCase();
-  const match = { pool: acquire.pool, shortModel, windowId: snap.window };
+  const match = { pool: acquire.pool, shortModel, spec: acquire.model_spec ?? null, windowId: snap.window };
   const windowSamples = samples
     .filter((sample) => sample.kind === "window" && matchesWindowSample(sample, match) && Number.isFinite(sample.used_percent))
     .map((sample) => ({ sample, atMs: Date.parse(sample.at) }))

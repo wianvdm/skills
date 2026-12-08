@@ -120,6 +120,7 @@ test("history: session cleanup deletes only stream files more than three whole m
   const names = [
     "samples-2026-07.jsonl",
     "leases-2026-06.jsonl",
+    "runs-2026-06.jsonl",
     "samples-2026-08.jsonl",
     "leases-2026-11.jsonl",
     "samples-2026-07.jsonl.bak",
@@ -130,7 +131,8 @@ test("history: session cleanup deletes only stream files more than three whole m
   cleanupState(createContext({ now: NOW }));
   assert.equal(existsSync(join(historyDir, "samples-2026-07.jsonl")), false);
   assert.equal(existsSync(join(historyDir, "leases-2026-06.jsonl")), false);
-  for (const name of names.slice(2)) assert.equal(readFileSync(join(historyDir, name), "utf8"), "keep\n");
+  assert.equal(existsSync(join(historyDir, "runs-2026-06.jsonl")), false);
+  for (const name of names.slice(3)) assert.equal(readFileSync(join(historyDir, name), "utf8"), "keep\n");
   writeFileSync(join(historyDir, "samples-2026-07.jsonl"), "old\n", "utf8");
   cleanupHistory(createContext({ now: NOW }));
   assert.equal(existsSync(join(historyDir, "samples-2026-07.jsonl")), false);

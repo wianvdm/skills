@@ -7,7 +7,7 @@ import { isObject, toIso, warn } from "./state.mjs";
 
 export const HISTORY_RETENTION_MONTHS = 3;
 const HISTORY_VERSION = 1;
-const MONTH_FILE_PATTERN = /^(samples|leases)-(\d{4})-(\d{2})\.jsonl$/;
+const MONTH_FILE_PATTERN = /^(samples|leases|runs)-(\d{4})-(\d{2})\.jsonl$/;
 const MONTHS_PER_YEAR = 12;
 const FIRST_MONTH = 1;
 const NEXT_MONTH = 1;

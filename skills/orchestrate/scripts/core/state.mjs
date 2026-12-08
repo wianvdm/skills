@@ -15,8 +15,11 @@ export const DAY_MS = 24 * HOUR_MS;
 export const SCHEMA_VERSION = 1;
 const STATE_SUBDIR = "v2";
 const STATE_FILE_SUFFIX = ".json";
-const RENAME_ATTEMPTS = 5;
-const RENAME_BACKOFF_MS = 20;
+const RENAME_ATTEMPTS = 50;
+const RENAME_BACKOFF_MS = 1;
+const RENAME_MAX_BACKOFF_MS = 20;
+const REMOVE_ATTEMPTS = 5;
+const REMOVE_BACKOFF_MS = 20;
 export const BUSY_CODES = ["EPERM", "EBUSY", "EACCES"];
 
 // An ASK is a question for the user: exit 2, JSON on stdout.
@@ -141,7 +144,7 @@ export function renameWithRetry(temporary, path, rename = renameSync) {
         rmSync(temporary, { force: true });
         throw error;
       }
-      pauseMs(RENAME_BACKOFF_MS * attempt);
+      pauseMs(Math.min(RENAME_BACKOFF_MS * attempt, RENAME_MAX_BACKOFF_MS));
     }
   }
 }
@@ -161,8 +164,8 @@ export function removeStateFile(path) {
       return true;
     } catch (error) {
       if (error.code === "ENOENT") return false;
-      if (attempt >= RENAME_ATTEMPTS || !BUSY_CODES.includes(error.code)) throw error;
-      pauseMs(RENAME_BACKOFF_MS * attempt);
+      if (attempt >= REMOVE_ATTEMPTS || !BUSY_CODES.includes(error.code)) throw error;
+      pauseMs(REMOVE_BACKOFF_MS * attempt);
     }
   }
 }

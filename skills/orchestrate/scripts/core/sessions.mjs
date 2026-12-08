@@ -25,7 +25,8 @@ function isValidSession(session) {
     && (session.approvals === undefined || isObject(session.approvals))
     && (session.pace_ahead === undefined || SESSION_PACE_ACTIONS.includes(session.pace_ahead))
     && (session.snapshot === undefined || isObject(session.snapshot))
-    && (session.preset_hash === undefined || typeof session.preset_hash === "string");
+    && (session.preset_hash === undefined || typeof session.preset_hash === "string")
+    && (session.ledgers === undefined || (Array.isArray(session.ledgers) && session.ledgers.every((path) => typeof path === "string")));
 }
 
 // A pause with a resume_at ends at that time; one without stays until it is lifted.
@@ -56,7 +57,7 @@ export function requireSession(context, id) {
   return session;
 }
 
-export function createSession(context, { preset, mode, snapshot }) {
+export function createSession(context, { preset, mode, snapshot, harness }) {
   const at = toIso(context.now);
   const session = {
     id: randomBytes(SESSION_ID_BYTES).toString("hex"),
@@ -66,6 +67,7 @@ export function createSession(context, { preset, mode, snapshot }) {
     updated_at: at,
     overrides: {},
     paused: null,
+    ...(harness ? { harness } : {}),
     ...(snapshot ? { snapshot, preset_hash: snapshot.hash } : {}),
   };
   writeStateFile(sessionPath(context, session.id), session);
@@ -119,6 +121,13 @@ export function updateSession(context, id, change) {
   } finally {
     unlinkSync(lockPath(context, id));
   }
+}
+
+export function registerSessionLedger(context, id, path) {
+  updateSession(context, id, (session) => {
+    session.ledgers ??= [];
+    if (!session.ledgers.includes(path)) session.ledgers.push(path);
+  });
 }
 
 export function deleteSession(context, id) {

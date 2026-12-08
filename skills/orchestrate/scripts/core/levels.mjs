@@ -2,6 +2,7 @@
 // Also owns the stored inputs that feed it: overrides, trips and approvals.
 
 import { readEstimates } from "./estimates.mjs";
+import { bindsModel } from "./discovery.mjs";
 import { listLeases } from "./leases.mjs";
 import {
   HOUR_MS,
@@ -57,14 +58,20 @@ export function modelKey(pool, model) {
 }
 
 const MODEL_TOKEN_SEPARATORS = /[-/._:]/;
+const CONSTRAINT_SEPARATOR = "@";
 
 function isFamilyAlias(model) {
   return !/[/\d]/.test(model);
 }
 
+// An unresolved Model cell may carry a constraint (`opus@>=5.5`); only its family takes part in the comparison.
+function withoutConstraint(model) {
+  return model.toLowerCase().split(CONSTRAINT_SEPARATOR)[0];
+}
+
 export function isSameModel(first, second) {
-  const left = first.toLowerCase();
-  const right = second.toLowerCase();
+  const left = withoutConstraint(first);
+  const right = withoutConstraint(second);
   if (left === right) return true;
   if (isFamilyAlias(left)) return right.split(MODEL_TOKEN_SEPARATORS).includes(left);
   if (isFamilyAlias(right)) return left.split(MODEL_TOKEN_SEPARATORS).includes(right);
@@ -92,17 +99,18 @@ export function poolWindows(context, pool, options = {}) {
   return measureUsage(context, poolRow(context, pool)?.usage ?? null, { liveLeases, claim: options.claim ?? null });
 }
 
+// options.spec is the Model cell the alias was written with, when discovery resolved it to `model`.
 export function modelWindows(context, pool, model, options = {}) {
   const liveLeases = options.liveLeases ?? listLeases(context, pool);
   return registryOf(context).modelWindows
-    .filter((row) => row.pool === pool && row.model.toLowerCase() === model.toLowerCase())
+    .filter((row) => row.pool === pool && bindsModel(row.model, model, options.spec ?? null))
     .flatMap((row) => measureUsage(context, row.usage, { liveLeases, claim: options.claim ?? null }));
 }
 
 // Pool windows, plus the MODEL WINDOWS bound to `model` when given.
-export function targetWindows(context, pool, model = null, claim = null) {
+export function targetWindows(context, pool, model = null, { claim = null, spec = null } = {}) {
   const liveLeases = listLeases(context, pool);
-  const options = { liveLeases, claim };
+  const options = { liveLeases, claim, spec };
   return model ? [...poolWindows(context, pool, options), ...modelWindows(context, pool, model, options)] : poolWindows(context, pool, options);
 }
 
@@ -203,8 +211,7 @@ export function readEffectiveApproval(context, pool, session) {
 
 // ---- resolution ----
 
-function tripInput(context, pool, model) {
-  const keys = model ? [pool, modelKey(pool, model)] : [pool];
+function tripInput(context, keys) {
   return keys.flatMap((key) => {
     const trip = readTrip(context, key);
     return trip ? [{ level: "off", source: "trip", resetsAtMs: trip.untilMs, reason: `${trip.kind} limit hit on ${key} until ${trip.until}`, tripTarget: key }] : [];
@@ -270,12 +277,12 @@ function forcedInput(override) {
   };
 }
 
-// target: { pool, model?, ceiling?, session?, claim?, ignorePace? }. Inputs are in tie-break order: trip, measured, session, override, preset.
+// target: { pool, model?, spec?, ceiling?, session?, claim?, ignorePace? }. Inputs are in tie-break order: trip, measured, session, override, preset.
 export function resolveLevel(context, target) {
-  const { pool, model = null, ceiling = null, session = null, claim = null, ignorePace = false } = target;
+  const { pool, model = null, spec = null, ceiling = null, session = null, claim = null, ignorePace = false } = target;
   readEstimates(context);
-  const keys = model ? [pool, modelKey(pool, model)] : [pool];
-  const windows = targetWindows(context, pool, model, claim);
+  const keys = [...new Set([pool, ...(model ? [modelKey(pool, model)] : []), ...(spec ? [modelKey(pool, withoutConstraint(spec))] : [])])];
+  const windows = targetWindows(context, pool, model, { claim, spec });
   const replacement = sessionCeiling(context, session, keys);
   const sessionForced = replacement?.level === "force";
   const globalOverrides = keys.map((key) => readGlobalOverride(context, key)).filter(Boolean);
@@ -291,7 +298,7 @@ export function resolveLevel(context, target) {
     if (override.level !== "force") return [overrideInput(override)];
     return forceApplies ? [forcedInput(override)] : [];
   });
-  const inputs = [...tripInput(context, pool, model), ...measuredInput(measuredWindows), ...sessionInputs, ...globalInputs, ...(replacement ? [] : ceilingInput(ceiling))];
+  const inputs = [...tripInput(context, keys), ...measuredInput(measuredWindows), ...sessionInputs, ...globalInputs, ...(replacement ? [] : ceilingInput(ceiling))];
   const claimForced = ignorePace && forceApplies;
   if (inputs.length === 0) {
     return {
@@ -350,13 +357,13 @@ function nextStrikes(previous, now) {
   return (previous.strikes ?? 0) + 1;
 }
 
-export function quotaTripKey(context, row, model) {
+export function quotaTripKey(context, row, model, spec = null) {
   const models = model ? [model] : registryOf(context).modelWindows.filter((entry) => entry.pool === row.pool).map((entry) => entry.model);
   const offPercent = settingsOf(context).off_percent;
   const pool = poolWindows(context, row.pool).filter((window) => window.usedPercent >= offPercent);
   const byModel = models.map((name) => ({
     model: name,
-    windows: modelWindows(context, row.pool, name).filter((window) => window.usedPercent >= offPercent),
+    windows: modelWindows(context, row.pool, name, { spec }).filter((window) => window.usedPercent >= offPercent),
   }));
   const candidates = [
     ...pool.map((window) => ({ key: row.pool, window })),
@@ -367,8 +374,8 @@ export function quotaTripKey(context, row, model) {
 
 // A rate limit on a pool already at the off threshold is a quota. Pool targets never look at model
 // windows: they set the default until only for a model-key target.
-function tripTerms(context, row, { kind, untilMs, model }, previous) {
-  const windows = kind === "rate_limit" || !model ? poolWindows(context, row.pool) : targetWindows(context, row.pool, model);
+function tripTerms(context, row, { kind, untilMs, model, spec = null }, previous) {
+  const windows = kind === "rate_limit" || !model ? poolWindows(context, row.pool) : targetWindows(context, row.pool, model, { spec });
   const exhausted = windows.filter((window) => window.usedPercent >= settingsOf(context).off_percent);
   const asQuota = kind === "quota" || exhausted.length > 0;
   const strikes = kind === "rate_limit" ? nextStrikes(previous, context.now) : 0;

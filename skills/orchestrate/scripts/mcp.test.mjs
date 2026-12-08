@@ -4,6 +4,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { DatabaseSync } from "node:sqlite";
 
 import { executeCommand } from "./budget.mjs";
 import { readHistory } from "./core/history.mjs";
@@ -231,6 +232,14 @@ function runBudgetCli(fixture, args, env = {}) {
 function leaseFiles(fixture, pool = "other") {
   const directory = join(fixture.stateDir, "leases", pool);
   return existsSync(directory) ? readdirSync(directory).filter((name) => name.endsWith(".json")) : [];
+}
+
+function expireHeldLeaseWithin(fixture, milliseconds) {
+  const [name] = leaseFiles(fixture);
+  const path = join(fixture.stateDir, "leases", "other", name);
+  const lease = JSON.parse(readFileSync(path, "utf8"));
+  lease.expires_at = new Date(Date.now() + milliseconds).toISOString();
+  writeFileSync(path, JSON.stringify(lease), "utf8");
 }
 
 function historyFor(fixture, sessionId) {
@@ -527,20 +536,23 @@ test("gate: every gated tool and session set/end refuse until bound; attach and 
     assert.equal(started.isError, false);
     const startPayload = JSON.parse(started.content[0].text);
     const sessionId = startPayload.session;
-    assert.ok(startPayload.harness, started.content[0].text);
-    assert.equal(startPayload.harness.session, "generic");
-    assert.equal(startPayload.harness.source, "generic");
-    assert.equal(startPayload.harness.surfaceSource, "generic");
-    assert.equal(typeof startPayload.harness.surface, "string");
+    assert.deepEqual(Object.keys(startPayload.harness), ["id", "profile", "note"]);
+    assert.equal(startPayload.harness.id, "generic");
     assert.equal(startPayload.harness.profile, "completion-only");
-    assert.ok(startPayload.harness.notes.length > 0);
-    assert.ok(startPayload.harness.notes.every((path) => existsSync(path)));
+    assert.equal(startPayload.harness.note, readFileSync(join(SCRIPTS_DIR, "..", "adapters", "harness", "generic", "note.md"), "utf8"));
 
     const statusOk = await server.callTool("status", { format: "json" });
     assert.equal(statusOk.isError, false);
 
+    const activeReport = await server.callTool("session", { op: "report" });
+    assert.equal(activeReport.isError, false);
+    assert.equal(JSON.parse(activeReport.content[0].text).session, sessionId);
+
     const ended = await server.callTool("session", { op: "end" });
     assert.equal(ended.isError, false);
+    const endedReport = await server.callTool("session", { op: "report", id: sessionId });
+    assert.equal(endedReport.isError, false);
+    assert.equal(JSON.parse(endedReport.content[0].text).session, sessionId);
 
     const afterEnd = await server.callTool("status", {});
     assert.equal(afterEnd.isError, true);
@@ -553,8 +565,9 @@ test("gate: every gated tool and session set/end refuse until bound; attach and 
     assert.equal(attached.isError, false);
     const attachPayload = JSON.parse(attached.content[0].text);
     assert.equal(attachPayload.session, cliStart.result.session);
-    assert.equal(attachPayload.harness.session, "generic");
-    assert.equal(attachPayload.harness.surfaceSource, "generic");
+    assert.deepEqual(Object.keys(attachPayload.harness), ["id", "profile", "note"]);
+    assert.equal(attachPayload.harness.id, "generic");
+    assert.deepEqual(attachPayload.harness, startPayload.harness);
     assert.notEqual(cliStart.result.session, sessionId);
   } finally {
     await server.close();
@@ -575,7 +588,7 @@ test("harness & rebind: same CLAUDE_CODE_SESSION_ID rebinds to most recent sessi
   const unknownExit = await unknownServer.close();
   assert.match(unknownExit.stderr, /unknown harness/);
   setProcessEnv(fixture);
-  assert.equal(readSession(createContext(), unknownSid).harness, undefined);
+  assert.deepEqual(readSession(createContext(), unknownSid).harness, { id: "generic", surface: "generic", host_thread: null });
 
   // Server 1 (auto-selected claude-code via clientInfo.name) starts two sessions; second is newer
   const server1 = spawnMcp(fixture, { env: { CLAUDE_CODE_SESSION_ID: keyA } });
@@ -586,7 +599,7 @@ test("harness & rebind: same CLAUDE_CODE_SESSION_ID rebinds to most recent sessi
   await server1.close();
 
   const stored2 = readSession(createContext(), s2);
-  assert.deepEqual(stored2.harness, { id: "claude-code", key: keyA });
+  assert.deepEqual(stored2.harness, { id: "claude-code", key: keyA, surface: "claude-code", host_thread: keyA });
   assert.notEqual(s1, s2);
 
   // Server 2 with same CLAUDE_CODE_SESSION_ID rebinds on its first tool call to s2
@@ -610,6 +623,60 @@ test("harness & rebind: same CLAUDE_CODE_SESSION_ID rebinds to most recent sessi
   rmSync(fixture.root, { recursive: true, force: true });
 });
 
+test("T3 surface on claude-code MCP stores the host thread and reports T3 usage", async () => {
+  const fixture = createFixtureEnv("mcp-t3-usage-");
+  const dbPath = join(fixture.root, "state.sqlite");
+  const server = spawnMcp(fixture, {
+    env: {
+      CLAUDE_CODE_ENTRYPOINT: "t3-code",
+      T3CODE_THREAD_ID: "t3-thread-1",
+      CLAUDE_CODE_SESSION_ID: "claude-session-1",
+      ORCHESTRATE_T3_STATE_DB: dbPath,
+    },
+  });
+  try {
+    await server.initialize({ clientInfo: { name: "claude-code", version: "2.1.327" } });
+    const started = await server.callTool("session", { op: "start" });
+    const sessionId = JSON.parse(started.content[0].text).session;
+    setProcessEnv(fixture);
+    const stored = readSession(createContext(), sessionId);
+    assert.deepEqual(stored.harness, {
+      id: "claude-code",
+      key: "claude-session-1",
+      surface: "t3",
+      host_thread: "t3-thread-1",
+    });
+
+    const db = new DatabaseSync(dbPath);
+    db.exec(`
+      CREATE TABLE orchestration_v2_projection_provider_turns (
+        provider_turn_id TEXT PRIMARY KEY, thread_id TEXT, status TEXT,
+        started_at TEXT, completed_at TEXT, payload_json TEXT
+      );
+      CREATE TABLE orchestration_v2_projection_turn_items (
+        turn_item_id TEXT PRIMARY KEY, thread_id TEXT, provider_turn_id TEXT,
+        ordinal INTEGER, type TEXT
+      );
+    `);
+    const completedAt = new Date(Date.parse(stored.created_at) + 60_000).toISOString();
+    db.prepare(`INSERT INTO orchestration_v2_projection_provider_turns
+      (provider_turn_id, thread_id, status, started_at, completed_at, payload_json) VALUES (?, ?, 'completed', ?, ?, ?)`)
+      .run("turn-1", "t3-thread-1", stored.created_at, completedAt, JSON.stringify({ turnTokenUsage: { inputTokens: 10, outputTokens: 2 } }));
+    db.prepare(`INSERT INTO orchestration_v2_projection_turn_items
+      (turn_item_id, thread_id, provider_turn_id, ordinal, type) VALUES ('item-1', 't3-thread-1', 'turn-1', 1, 'command_execution')`).run();
+    db.close();
+
+    const reported = await server.callTool("session", { op: "report", id: sessionId });
+    assert.equal(reported.isError, false);
+    const report = JSON.parse(reported.content[0].text);
+    assert.equal(report.usage_source, "t3");
+    assert.equal(report.orchestrator.round_trips, 1);
+  } finally {
+    await server.close();
+    rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
 test("CB1 F1: attach transfers the harness key to the attaching server", async () => {
   const fixture = createFixtureEnv("mcp-attach-harness-");
   const keyA = "attach-harness-a";
@@ -625,7 +692,7 @@ test("CB1 F1: attach transfers the harness key to the attaching server", async (
     const sessionId = JSON.parse(started.content[0].text).session;
     const attached = await firstB.callTool("session", { op: "attach", id: sessionId });
     assert.equal(attached.isError, false);
-    assert.deepEqual(readSession(createContext(), sessionId).harness, { id: "claude-code", key: keyB });
+    assert.deepEqual(readSession(createContext(), sessionId).harness, { id: "claude-code", key: keyB, surface: "claude-code", host_thread: keyB });
     await firstA.close();
     await firstB.close();
 
@@ -750,8 +817,10 @@ test("parity: budget, command, status and session commands match executeCommand 
     assert.equal(acqOkMcp.isError, false);
     const acqOkMcpJson = JSON.parse(acqOkMcp.content[0].text);
     const acqOkCliJson = JSON.parse(acqOkCli.output);
-    assert.equal(acqOkMcpJson.waited_s, 0);
-    assert.equal(acqOkMcpJson.next, "dispatch now with this alias; release the lease when the agent finishes");
+    assert.equal(acqOkMcpJson.waited_s, undefined);
+    assert.equal(acqOkMcpJson.next, undefined);
+    assert.equal(acqOkMcpJson.fallback, undefined);
+    assert.equal(acqOkMcpJson.skipped, undefined);
     assert.deepEqual(
       { ...acqOkMcpJson, lease_id: "L", expires_at: "T", next: undefined, waited_s: undefined },
       { ...acqOkCliJson, lease_id: "L", expires_at: "T", next: undefined, waited_s: undefined },
@@ -771,9 +840,9 @@ test("parity: budget, command, status and session commands match executeCommand 
     );
 
     // 6. release done (using each side's own lease_id) + 7. release unknown
-    const relDoneMcp = await server.callTool("release", { lease_id: acqOkMcpJson.lease_id, outcome: "done", usage: { input_tokens: 100, output_tokens: 25 } });
+    const relDoneMcp = await server.callTool("release", { lease_id: acqOkMcpJson.lease_id, outcome: "done", thread: "child" });
     setProcessEnv(cliSide);
-    const relDoneCli = await executeCommand(["release", acqOkCliJson.lease_id, "--outcome", "done", "--usage", JSON.stringify({ input_tokens: 100, output_tokens: 25 })]);
+    const relDoneCli = await executeCommand(["release", acqOkCliJson.lease_id, "--outcome", "done", "--thread", "child"]);
     assert.equal(relDoneMcp.isError, false);
     assert.deepEqual(
       JSON.parse(relDoneMcp.content[0].text.replace(acqOkMcpJson.lease_id, "L")),
@@ -1186,7 +1255,7 @@ test("R32-6: tool exceptions become isError results, including rebind read failu
 
 // ---- Revision 23: blocking acquire, cancellation and shutdown ----
 
-test("R23: a capped wait writes one history record and never writes the session; zero waits once", async () => {
+test("R23: a distant retry returns without polling or a final wait record; zero waits once", async () => {
   const fixture = createFixtureEnv("mcp-wait-budget-");
   const server = spawnMcp(fixture, { env: { ORCHESTRATE_WAIT_MS: "1000" } });
   try {
@@ -1201,23 +1270,21 @@ test("R23: a capped wait writes one history record and never writes the session;
     const elapsed = Date.now() - startedAt;
     const result = JSON.parse(waited.content[0].text);
     assert.equal(result.status, "wait");
-    assert.ok(result.waited_s >= 0.1 && result.waited_s <= 2, JSON.stringify(result));
-    assert.ok(elapsed >= 80 && elapsed < 3000, `clamped wait took ${elapsed}ms`);
+    assert.equal(result.waited_s, 0);
+    assert.ok(elapsed < 800, `short-circuited wait took ${elapsed}ms`);
     assert.equal(readFileSync(sessionPath, "utf8"), before);
-    const waits = historyFor(fixture, sessionId).filter(({ event }) => event === "wait");
-    assert.equal(waits.length, 1);
-    assert.equal(waits[0].waited_s, result.waited_s);
+    assert.equal(historyFor(fixture, sessionId).filter(({ event }) => event === "wait").length, 0);
 
     const instant = await server.callTool("acquire", { role: "UNIT", alias: "o1", wait_s: 0 });
     assert.equal(JSON.parse(instant.content[0].text).waited_s, 0);
-    assert.equal(historyFor(fixture, sessionId).filter(({ event }) => event === "wait").length, 2);
+    assert.equal(historyFor(fixture, sessionId).filter(({ event }) => event === "wait").length, 1);
   } finally {
     await server.close();
     rmSync(fixture.root, { recursive: true, force: true });
   }
 });
 
-test("R23: toolTimeoutMs caps the environment and adapter wait budget", async () => {
+test("R23: toolTimeoutMs budget still short-circuits a distant retry", async () => {
   const fixture = createFixtureEnv("mcp-tool-timeout-");
   const copy = copySkill(fixture);
   const harness = readFileSync(copy.genericAdapterPath, "utf8").replace('"toolTimeoutMs": null', '"toolTimeoutMs": 6000');
@@ -1232,8 +1299,8 @@ test("R23: toolTimeoutMs caps the environment and adapter wait budget", async ()
     const elapsed = Date.now() - startedAt;
     const result = JSON.parse(waited.content[0].text);
     assert.equal(result.status, "wait");
-    assert.ok(result.waited_s >= 0.1 && result.waited_s <= 2, JSON.stringify(result));
-    assert.ok(elapsed < 3000, `tool timeout cap took ${elapsed}ms`);
+    assert.equal(result.waited_s, 0);
+    assert.ok(elapsed < 1000, `short-circuited tool timeout wait took ${elapsed}ms`);
   } finally {
     await server.close();
     rmSync(fixture.root, { recursive: true, force: true });
@@ -1253,6 +1320,7 @@ test("R23: a cross-process CLI release unblocks a waiting acquire with one acqui
     const held = runBudgetCli(fixture, ["acquire", "UNIT", "--session", holderSession, "--alias", "o1"]);
     assert.equal(held.status, 0, held.stderr);
     const leaseId = JSON.parse(held.stdout).lease_id;
+    expireHeldLeaseWithin(fixture, 600);
 
     server.sendMessage({ jsonrpc: "2.0", id: 101, method: "tools/call", params: { name: "acquire", arguments: { role: "UNIT", alias: "o1", wait_s: 0.8 } } });
     await new Promise((resolve) => setTimeout(resolve, 150));
@@ -1279,6 +1347,7 @@ test("R23: release completes promptly while an acquire sleeps outside the queue"
     await server.callTool("session", { op: "start" });
     const held = await server.callTool("acquire", { role: "UNIT", alias: "o1", wait_s: 0 });
     const leaseId = JSON.parse(held.content[0].text).lease_id;
+    expireHeldLeaseWithin(fixture, 400);
     server.sendMessage({ jsonrpc: "2.0", id: 110, method: "tools/call", params: { name: "acquire", arguments: { role: "UNIT", alias: "o1", wait_s: 0.5 } } });
     await new Promise((resolve) => setTimeout(resolve, 150));
     const startedAt = Date.now();
@@ -1305,6 +1374,7 @@ test("R23: cancel during sleep sends no response and writes no acquire or lease"
     const holderSession = JSON.parse(holderStart.stdout).session;
     const held = runBudgetCli(fixture, ["acquire", "UNIT", "--session", holderSession, "--alias", "o1"]);
     assert.equal(held.status, 0, held.stderr);
+    expireHeldLeaseWithin(fixture, 800);
 
     server.sendMessage({ jsonrpc: "2.0", id: 120, method: "tools/call", params: { name: "acquire", arguments: { role: "UNIT", alias: "o1", wait_s: 1 } } });
     await new Promise((resolve) => setTimeout(resolve, 80));
@@ -1360,6 +1430,7 @@ test("R23: stdin end aborts a waiting acquire and exits 0 without a response", a
     const holderStart = runBudgetCli(fixture, ["session", "start"]);
     const holderSession = JSON.parse(holderStart.stdout).session;
     await runBudgetCli(fixture, ["acquire", "UNIT", "--session", holderSession, "--alias", "o1"]);
+    expireHeldLeaseWithin(fixture, 800);
     server.sendMessage({ jsonrpc: "2.0", id: 140, method: "tools/call", params: { name: "acquire", arguments: { role: "UNIT", alias: "o1", wait_s: 1 } } });
     await new Promise((resolve) => setTimeout(resolve, 150));
     const exit = await server.close();
@@ -1527,8 +1598,14 @@ test("R25: heartbeats advance, session end deletes one, and stdin end writes end
     const started = await server.callTool("session", { op: "start" });
     const sessionId = JSON.parse(started.content[0].text).session;
     const first = currentHeartbeat(fixture, sessionId);
-    await sleep(120);
-    const next = currentHeartbeat(fixture, sessionId);
+    const heartbeatDeadlineMs = 2000;
+    const heartbeatPollMs = 25;
+    const heartbeatDeadline = Date.now() + heartbeatDeadlineMs;
+    let next = currentHeartbeat(fixture, sessionId);
+    while (Date.parse(next.at) <= Date.parse(first.at) && Date.now() < heartbeatDeadline) {
+      await sleep(heartbeatPollMs);
+      next = currentHeartbeat(fixture, sessionId);
+    }
     assert.equal(first.ended, false);
     assert.ok(Date.parse(next.at) > Date.parse(first.at));
     assert.equal(next.started_at, first.started_at);
@@ -1594,8 +1671,7 @@ test("R25: attach takes over, the old server refuses gated calls, and it can att
     const secondInstance = currentHeartbeat(fixture, sessionId).instance;
     assert.notEqual(secondInstance, firstInstance);
     const attachResult = JSON.parse(attached.content[0].text);
-    assert.equal(attachResult.harness.session, "generic");
-    assert.equal(attachResult.harness.surfaceSource, "generic");
+    assert.equal(attachResult.harness.id, "generic");
     assert.ok(attachResult.warnings.includes(`took over session ${sessionId} from server ${firstInstance}`));
     const refused = await first.callTool("status", { format: "json" });
     assert.equal(refused.isError, true);
@@ -1733,7 +1809,8 @@ test("R34-2: the new owner serves all 150 takeovers while the old owner beats ev
     for (let trial = 0; trial < 150; trial++) {
       const winner = trial % 2 === 0 ? second : first;
       const loser = winner === second ? first : second;
-      await winner.callTool("session", { op: "attach", id: sessionId });
+      const attached = await winner.callTool("session", { op: "attach", id: sessionId });
+      assert.equal(attached.isError, false, attached.content[0].text);
       await sleep(8);
       const response = await winner.callTool("command", { text: "!status" });
       if (!response.isError) served++;
@@ -1789,6 +1866,7 @@ test("R34-3: a waiting acquire rechecks ownership before claiming", async () => 
     const holderId = JSON.parse(holderStart.stdout).session;
     const held = runBudgetCli(fixture, ["acquire", "UNIT", "--session", holderId, "--alias", "o1"]);
     const leaseId = JSON.parse(held.stdout).lease_id;
+    expireHeldLeaseWithin(fixture, 800);
     first.sendMessage({ jsonrpc: "2.0", id: 300, method: "tools/call", params: { name: "acquire", arguments: { role: "UNIT", alias: "o1", wait_s: 1 } } });
     await sleep(80);
     await second.callTool("session", { op: "attach", id: sessionId });
@@ -1816,6 +1894,7 @@ test("R35-8: a waiting acquire refuses when the bound session changes", async ()
     const holderId = JSON.parse(holderStart.stdout).session;
     const held = runBudgetCli(fixture, ["acquire", "UNIT", "--session", holderId, "--alias", "o1"]);
     const leaseId = JSON.parse(held.stdout).lease_id;
+    expireHeldLeaseWithin(fixture, 800);
     server.sendMessage({ jsonrpc: "2.0", id: 305, method: "tools/call", params: { name: "acquire", arguments: { role: "UNIT", alias: "o1", wait_s: 1 } } });
     await sleep(80);
     await server.callTool("session", { op: "start" });
@@ -1981,7 +2060,7 @@ test("resume: MCP attach ASKs on changed preset bytes and keep-original returns 
     const asked = JSON.parse((await server.callTool("session", { op: "attach", id: started.session })).content[0].text);
     assert.match(asked.ask, /preset or registry changed/);
     assert.deepEqual(asked.candidates, ["keep-original", "start-new"]);
-    assert.equal(asked.harness.session, "generic");
+    assert.deepEqual(Object.keys(asked.harness), ["id", "profile", "note"]);
     const answered = await server.callTool("command", { text: "!resume keep-original" });
     assert.equal(answered.isError, false, answered.content[0].text);
     const attached = JSON.parse((await server.callTool("session", { op: "attach", id: started.session })).content[0].text);
@@ -2027,7 +2106,7 @@ test("R42-1: attach warns for an invalid preset and ASKs for a deleted preset", 
       assert.equal(attached.isError, false, `${kind}: ${attached.content[0].text}`);
       const result = JSON.parse(attached.content[0].text);
       assert.equal(result.session, sessionId);
-      assert.equal(result.harness.session, "generic");
+      assert.equal(result.harness.id, "generic");
       assert.equal(Object.hasOwn(result, "settings"), false);
       if (kind === "deleted") {
         assert.match(result.ask, /preset or registry changed/);
@@ -2077,7 +2156,7 @@ test("R41-2: MCP status skips another session's invalid preset in both scopes", 
   }
 });
 
-test("R33-settings: wait_budget_s beats the adapter default and loses to ORCHESTRATE_WAIT_MS", async () => {
+test("R33-settings: distant retries short-circuit with wait_budget_s and ORCHESTRATE_WAIT_MS", async () => {
   const fixture = createFixtureEnv("mcp-settings-wait-");
   addPresetSettings(fixture, "default.md", { wait_budget_s: 0.4 });
   const configured = spawnMcp(fixture, { env: { ORCHESTRATE_WAIT_MS: "" } });
@@ -2085,7 +2164,7 @@ test("R33-settings: wait_budget_s beats the adapter default and loses to ORCHEST
     await configured.initialize();
     await configured.callTool("session", { op: "start" });
     const seconds = await waitedSeconds(configured);
-    assert.ok(seconds >= 0.3 && seconds <= 1.5, `setting budget waited ${seconds}s`);
+    assert.equal(seconds, 0);
   } finally {
     await configured.close();
   }
@@ -2094,14 +2173,14 @@ test("R33-settings: wait_budget_s beats the adapter default and loses to ORCHEST
     await overridden.initialize();
     await overridden.callTool("session", { op: "start" });
     const seconds = await waitedSeconds(overridden);
-    assert.ok(seconds < 0.35, `environment budget waited ${seconds}s`);
+    assert.equal(seconds, 0);
   } finally {
     await overridden.close();
     rmSync(fixture.root, { recursive: true, force: true });
   }
 });
 
-test("R33-settings: toolTimeoutMs still caps a wait_budget_s above it", async () => {
+test("R33-settings: distant retries short-circuit when toolTimeoutMs caps wait_budget_s", async () => {
   const fixture = createFixtureEnv("mcp-settings-cap-");
   addPresetSettings(fixture, "default.md", { wait_budget_s: 60 });
   const copy = copySkill(fixture);
@@ -2112,7 +2191,7 @@ test("R33-settings: toolTimeoutMs still caps a wait_budget_s above it", async ()
     await server.initialize();
     await server.callTool("session", { op: "start" });
     const seconds = await waitedSeconds(server);
-    assert.ok(seconds >= 0.2 && seconds <= 0.8, `cap waited ${seconds}s`);
+    assert.equal(seconds, 0);
   } finally {
     await server.close();
     rmSync(fixture.root, { recursive: true, force: true });

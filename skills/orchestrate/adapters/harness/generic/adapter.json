@@ -30,5 +30,9 @@
     "profile": "completion-only",
     "wakeup": "completion"
   },
+  "usage": {
+    "reader": null,
+    "reason": "generic exposes no per-thread usage to this skill"
+  },
   "modelIdentity": "Read provider and model from harness metadata, never self-identification; omit unknown identity and ask when independence requires it."
 }

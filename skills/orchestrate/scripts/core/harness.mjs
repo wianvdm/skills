@@ -58,6 +58,9 @@ function validateAdapter(adapter, folder, path) {
   requireCondition(isPlainObject(adapter.report), `${path}: report must be an object`);
   requireCondition(REPORT_PROFILES.has(adapter.report.profile), `${path}: report.profile is invalid`);
   requireCondition(typeof adapter.report.wakeup === "string", `${path}: report.wakeup must be a string`);
+  requireCondition(isPlainObject(adapter.usage), `${path}: usage must be an object`);
+  requireCondition(adapter.usage.reader === null || (typeof adapter.usage.reader === "string" && /^[a-z0-9-]+$/.test(adapter.usage.reader)), `${path}: usage.reader must be an adapter id or null`);
+  requireCondition(adapter.usage.reader !== null || typeof adapter.usage.reason === "string", `${path}: usage.reason is required without a reader`);
   requireCondition(typeof adapter.modelIdentity === "string", `${path}: modelIdentity must be a string`);
 }
 

@@ -1,7 +1,7 @@
 // MCP tool schemas, validation, session gate/rebind, and CLI delegation for orchestrate.
 
 import { randomBytes } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { isAbsolute } from "node:path";
 
 import { executeCommand } from "../budget.mjs";
@@ -12,7 +12,7 @@ import { Ask, createContext, stateFilePath } from "../core/state.mjs";
 import { runLedgerCommand } from "../supervise.mjs";
 
 const GATE_REFUSAL = "no orchestrate session: call session with op start (orchestrator only). If this conversation already had a session that another server attached, call session with op attach and its id instead of starting a new one.";
-const SESSION_OPS = ["start", "attach", "set", "end"];
+const SESSION_OPS = ["start", "attach", "set", "end", "report"];
 const MODES = ["fast", "balanced", "cheap"];
 const OUTCOMES = ["done", "failed", "cancelled", "rate_limit", "quota"];
 const BUDGET_OPS = ["trip", "approve"];
@@ -41,15 +41,15 @@ const BASE_ANNOTATIONS = { destructiveHint: false, openWorldHint: false };
 export const TOOLS = [
   {
     name: "session",
-    description: "Manage the orchestrator budget session. Call with op start first (orchestrator only, never delegated children) before other orchestrate tools, attach to bind an existing session id, set to change mode or preset, or end when done.",
+    description: "Manage the orchestrator budget session. Start first, attach to bind an existing id, set mode or preset, end when done, or report run metrics for an active or ended session.",
     inputSchema: {
       type: "object",
       properties: {
-        op: { type: "string", enum: SESSION_OPS, description: "Session operation: start, attach, set, or end." },
+        op: { type: "string", enum: SESSION_OPS, description: "Session operation: start, attach, set, end, or report." },
         words: { type: "array", items: { type: "string" }, maxItems: 2, description: "At most two leading preset or mode words for start." },
         provider: { type: "string", description: "Provider id hint for start auto-detection." },
         model: { type: "string", description: "Model id hint for start auto-detection." },
-        id: { type: "string", description: "Existing session id for attach." },
+        id: { type: "string", description: "Existing session id for attach or report; report defaults to the bound session." },
         mode: { type: "string", enum: MODES, description: "Planning mode for set." },
         preset: { type: "string", description: "Preset name for set." },
       },
@@ -88,7 +88,7 @@ export const TOOLS = [
         outcome: { type: "string", enum: OUTCOMES, description: "Dispatch outcome." },
         until: { type: "string", description: "Optional future ISO 8601 trip expiry for quota or rate_limit." },
         reason: { type: "string", description: "Optional short reason for the outcome or trip." },
-        usage: { type: "object", additionalProperties: { type: "number" }, description: "Optional token or spend counts as finite numbers." },
+        thread: { type: "string", description: "Child thread id returned by the host; usage is read from the session harness adapter." },
       },
       required: ["lease_id", "outcome"],
       additionalProperties: false,
@@ -247,7 +247,8 @@ function validateSessionArgs(args) {
     if (!("mode" in args) && !("preset" in args)) return "session set requires mode or preset";
     return null;
   }
-  return rejectUnexpected(args, ["words", "provider", "model", "id", "mode", "preset"]);
+  if (args.op === "end") return rejectUnexpected(args, ["words", "provider", "model", "id", "mode", "preset"]);
+  return rejectUnexpected(args, ["words", "provider", "model", "mode", "preset"]) ?? optionalStringField(args, "id");
 }
 
 function validateAcquireArgs(args) {
@@ -271,18 +272,15 @@ function validateAcquireArgs(args) {
 }
 
 function validateReleaseArgs(args) {
-  const keyError = checkAllowedKeys(args, ["lease_id", "outcome", "until", "reason", "usage"]);
+  const keyError = checkAllowedKeys(args, ["lease_id", "outcome", "until", "reason", "thread"]);
   if (keyError) return keyError;
   const fieldError = requireStringField(args, "lease_id")
     ?? validatePositional(args.lease_id, "lease_id")
-    ?? optionalStringField(args, "until");
+    ?? optionalStringField(args, "until")
+    ?? optionalStringField(args, "thread");
   if (fieldError) return fieldError;
   if (!OUTCOMES.includes(args.outcome)) return `outcome must be one of ${OUTCOMES.join(", ")}`;
   if ("reason" in args && typeof args.reason !== "string") return "reason must be a string";
-  if ("usage" in args) {
-    const valid = isPlainObject(args.usage) && Object.values(args.usage).every((v) => typeof v === "number" && Number.isFinite(v));
-    if (!valid) return "usage must be an object with finite numeric values";
-  }
   return null;
 }
 
@@ -349,7 +347,7 @@ function appendJsonWarning(text, warning) {
     const parsed = JSON.parse(text);
     if (!isPlainObject(parsed)) return null;
     parsed.warnings = [...(Array.isArray(parsed.warnings) ? parsed.warnings : []), warning];
-    return text.includes("\n") ? JSON.stringify(parsed, null, 2) : JSON.stringify(parsed);
+    return JSON.stringify(parsed);
   } catch {
     return null;
   }
@@ -392,27 +390,29 @@ async function runLedgerCli(argv, cwd) {
   }
 }
 
-function harnessSessionKey(harness, env) {
-  const keyEnv = harness?.session?.session?.keyEnv;
+function harnessSessionKey(adapter, env) {
+  const keyEnv = adapter?.session?.keyEnv;
   if (!keyEnv) return null;
   const value = env?.[keyEnv];
   return typeof value === "string" && value.length > 0 ? value : null;
 }
 
-function harnessDetails(harness) {
+function harnessIdentity(harness, env) {
+  const key = harnessSessionKey(harness.session, env);
+  const hostThread = harnessSessionKey(harness.surface, env) ?? key;
+  return { id: harness.session.id, ...(key ? { key } : {}), surface: harness.surface.id, host_thread: hostThread };
+}
+
+function harnessStartDetails(harness) {
   return {
-    session: harness.session.id,
-    surface: harness.surface.id,
-    source: harness.source,
-    surfaceSource: harness.surfaceSource,
-    notes: [...new Set([harness.session.notePath, harness.surface.notePath])],
+    id: harness.surface.id,
     profile: harness.surface.report.profile,
-    dispatch: harness.surface.dispatch,
+    note: readFileSync(harness.surface.notePath, "utf8"),
   };
 }
 
 function findMatchingSession(harness, env) {
-  const key = harnessSessionKey(harness, env);
+  const key = harnessSessionKey(harness.session, env);
   if (!key) return null;
   const context = createContext();
   const matches = listSessions(context)
@@ -597,7 +597,7 @@ export function createToolDispatcher({ getHarness, env = process.env, cwd = proc
 
   function needsGate(toolName, args) {
     if (toolName !== "session") return true;
-    return args?.op === "set" || args?.op === "end";
+    return args?.op === "set" || args?.op === "end" || (args?.op === "report" && !args.id);
   }
 
   function prepareCall(toolName, args) {
@@ -633,12 +633,9 @@ export function createToolDispatcher({ getHarness, env = process.env, cwd = proc
       if (!session) return toolError(`ERROR: unknown session ${args.id}`);
       const warnings = [...context.warnings];
       const harness = getHarness();
-      const key = harnessSessionKey(harness, env);
-      if (key) {
-        updateSession(context, session.id, (current) => {
-          current.harness = { id: harness.session.id, key };
-        });
-      }
+      updateSession(context, session.id, (current) => {
+        current.harness = harnessIdentity(harness, env);
+      });
       // Bind before resume hashing so the previous owner's next heartbeat yields immediately.
       const takeover = bindSession(session.id);
       let settings;
@@ -652,11 +649,11 @@ export function createToolDispatcher({ getHarness, env = process.env, cwd = proc
       warnings.push(...harness.warnings);
       if (takeover) warnings.push(takeover);
       if (resumeAsk) {
-        const payload = { session: session.id, ask: resumeAsk.message, candidates: resumeAsk.candidates, next: ASK_NEXT, harness: harnessDetails(harness) };
+        const payload = { session: session.id, ask: resumeAsk.message, candidates: resumeAsk.candidates, next: ASK_NEXT, harness: harnessStartDetails(harness) };
         if (warnings.length) payload.warnings = warnings;
         return toolOk(JSON.stringify(payload));
       }
-      const payload = { session: session.id, preset: session.preset, mode: session.mode, attached: true, harness: harnessDetails(harness) };
+      const payload = { session: session.id, preset: session.preset, mode: session.mode, attached: true, harness: harnessStartDetails(harness) };
       if (settings !== undefined) payload.settings = settings;
       if (warnings.length) payload.warnings = warnings;
       return toolOk(JSON.stringify(payload));
@@ -672,12 +669,9 @@ export function createToolDispatcher({ getHarness, env = process.env, cwd = proc
       return runBudgetCli(argv, (outcome) => {
         if (outcome.exit !== 0 || !outcome.result?.session) return outcome.result;
         const harness = getHarness();
-        const key = harnessSessionKey(harness, env);
-        if (key) {
-          updateSession(createContext(), outcome.result.session, (session) => {
-            session.harness = { id: harness.session.id, key };
-          });
-        }
+        updateSession(createContext(), outcome.result.session, (session) => {
+          session.harness = harnessIdentity(harness, env);
+        });
         let takeover;
         try {
           takeover = bindSession(outcome.result.session);
@@ -685,7 +679,7 @@ export function createToolDispatcher({ getHarness, env = process.env, cwd = proc
           deleteSession(createContext(), outcome.result.session);
           throw error;
         }
-        const result = { ...outcome.result, harness: harnessDetails(harness) };
+        const result = { ...outcome.result, harness: harnessStartDetails(harness) };
         const warnings = [...(outcome.result.warnings ?? []), ...harness.warnings];
         if (takeover) warnings.push(takeover);
         if (warnings.length) result.warnings = warnings;
@@ -702,6 +696,9 @@ export function createToolDispatcher({ getHarness, env = process.env, cwd = proc
         ...(args.preset !== undefined ? ["--preset", args.preset] : []),
       ];
       return runBudgetCli(argv);
+    }
+    if (args.op === "report") {
+      return runBudgetCli(["report", "--session", args.id ?? boundSessionId]);
     }
     return runBudgetCli(["session", "end", "--session", boundSessionId], (outcome) => {
       if (outcome.exit === 0) unbindSession({ remove: true });
@@ -767,14 +764,17 @@ export function createToolDispatcher({ getHarness, env = process.env, cwd = proc
         }
         return null;
       }
+      const waited = waitedSeconds(startedAt, attempts);
       const result = {
         ...outcome.result,
-        waited_s: waitedSeconds(startedAt, attempts),
-        next: outcome.result.next ?? ACQUIRE_NEXT[outcome.result.status] ?? ACQUIRE_NEXT.blocked,
+        ...(waited > 0 || outcome.result.status !== "ok" ? { waited_s: waited } : {}),
+        ...(outcome.result.status === "ok" ? {} : { next: outcome.result.next ?? ACQUIRE_NEXT[outcome.result.status] ?? ACQUIRE_NEXT.blocked }),
       };
       if (result.status !== "wait" || result.pace?.action === "wait") return finish(toolOk(JSON.stringify(result)));
       if (historyAcquire.recordWait) return finish(toolOk(JSON.stringify(result)));
       const budgetLeft = budgetMs - (Date.now() - startedAt);
+      const retryAt = Date.parse(result.retry_at);
+      if (Number.isFinite(retryAt) && retryAt > Date.now() + budgetLeft) return finish(toolOk(JSON.stringify(result)));
       if (!await waitForRetry(retrySleepMs(result, budgetLeft), signal)) return null;
     }
   }
@@ -789,7 +789,7 @@ export function createToolDispatcher({ getHarness, env = process.env, cwd = proc
       args.outcome,
       ...(args.until !== undefined ? ["--until", args.until] : []),
       ...(args.reason !== undefined ? ["--reason", args.reason] : []),
-      ...(args.usage !== undefined ? ["--usage", JSON.stringify(args.usage)] : []),
+      ...(args.thread !== undefined ? ["--thread", args.thread] : []),
     ];
     return runBudgetCli(argv);
   }

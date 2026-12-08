@@ -27,6 +27,10 @@ test("harness adapter folders satisfy the JSON and note contract", () => {
   const generic = adapters.find((adapter) => adapter.id === "generic");
   assert.deepEqual(generic.identify, { clientNames: [], env: [], tools: [] });
   assert.deepEqual(generic.session, { keyEnv: null, toolTimeoutMs: null, waitBudgetMs: 30000 });
+  const t3 = adapters.find((adapter) => adapter.id === "t3");
+  assert.deepEqual(t3.usage, { reader: "t3" });
+  assert.equal(generic.usage.reader, null);
+  assert.match(generic.usage.reason, /no per-thread usage/);
   const claudeCode = adapters.find((adapter) => adapter.id === "claude-code");
   assert.equal(claudeCode.session.keyEnv, "CLAUDE_CODE_SESSION_ID");
   assert.equal(claudeCode.dispatch.paths[0].tool, "Agent");

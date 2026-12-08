@@ -9,6 +9,8 @@ import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { filterOptions, parseModelSpec, resolveModelRow } from "./core/discovery.mjs";
+
 const SKILL_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SCHEMA_FILE = join(SKILL_DIR, "schemas", "delegation.schema.json");
 const PRESET_EXTENSION = ".md";
@@ -541,6 +543,15 @@ export function loadPreset(name) {
   };
 }
 
+function modelCellProblem(cell) {
+  try {
+    parseModelSpec(cell);
+    return null;
+  } catch (error) {
+    return error.message;
+  }
+}
+
 function validatePreset(tables, registry) {
   const problems = [];
   const registryPools = new Set(registry.pools.map(({ pool }) => pool));
@@ -562,6 +573,8 @@ function validatePreset(tables, registry) {
       problems.push(`alias ${alias}: Tier "${tier}" must be an integer from 1 to 3`);
     }
     if (!pools.has(pool)) problems.push(`alias ${alias}: pool "${pool}" not in POOLS`);
+    const modelProblem = modelCellProblem(row[3] ?? "");
+    if (modelProblem) problems.push(`alias ${alias}: ${modelProblem}`);
   }
   const routedRoles = new Set(tables.ROUTES.map(([role]) => role));
   const required = ROLE_ENUM.filter((role) => !OPTIONAL_ROLES.includes(role));
@@ -588,16 +601,59 @@ export function presetHash(resolved) {
   return createHash("sha256").update(JSON.stringify(stableValue(resolved))).update("\0").update(presetBytes).update("\0").update(readRegistryText()).digest("hex");
 }
 
-export function resolvedSnapshot(name, source = name === "base" ? "base" : "argument") {
+function offeredOptionsOf(discovery, row) {
+  return discovery.models.find((model) => model.id === row.model)?.options;
+}
+
+function filterRowOptions(row, discovery, warnings) {
+  if (row.unavailable) return row;
+  const { options, dropped } = filterOptions(row.options, offeredOptionsOf(discovery, row));
+  for (const pair of dropped) warnings.push(`alias ${row.alias}: option ${pair} not offered by ${row.provider}/${row.model}; dropped`);
+  return dropped.length > 0 ? { ...row, options } : row;
+}
+
+function describeResolution(row) {
+  const { source, kind, note } = row.resolution;
+  return { provider: row.provider, spec: row.model_spec, model: row.model, source, kind, ...(note ? { note } : {}), ...(row.unavailable ? { unavailable: row.unavailable } : {}) };
+}
+
+// Rows of providers nobody answered keep their literal cells; discovery is null when no row was touched.
+function resolveModels(rows, catalogue) {
+  const warnings = [];
+  const models = rows.map((row) => {
+    const discovery = catalogue?.get(row.provider) ?? null;
+    const resolved = resolveModelRow(row, discovery);
+    if (resolved.resolution?.note) warnings.push(`alias ${row.alias}: ${resolved.resolution.note}`);
+    return discovery && resolved.resolution ? filterRowOptions(resolved, discovery, warnings) : resolved;
+  });
+  const touched = models.filter((row) => row.resolution);
+  if (touched.length === 0) return { models, discovery: null };
+  const resolutions = new Map(touched.map((row) => [`${row.provider}:${row.model_spec}`, describeResolution(row)]));
+  const checked = touched.map((row) => catalogue.get(row.provider).checked_at).filter(Boolean).sort();
+  return {
+    models,
+    discovery: {
+      sources: [...new Set(touched.map((row) => row.resolution.source))],
+      checked_at: checked[0] ?? null,
+      resolutions: [...resolutions.values()],
+      warnings: [...new Set(warnings)],
+    },
+  };
+}
+
+// catalogue is the Map from discoverCatalogue. presetHash covers the unresolved preset, so a new model release never trips the resume ask.
+export function resolvedSnapshot(name, source = name === "base" ? "base" : "argument", catalogue = null) {
   const resolved = name === "base" ? loadBasePreset() : loadPreset(name);
+  const { models, discovery } = resolveModels(resolved.models, catalogue);
   return {
     preset: resolved.name,
     source,
     routes: resolved.routes,
-    models: resolved.models,
+    models,
     pools: resolved.pools,
     settings: resolved.settings,
     pace_ahead_source: resolved.pace_ahead_source,
+    ...(discovery ? { discovery } : {}),
     hash: presetHash(resolved),
   };
 }

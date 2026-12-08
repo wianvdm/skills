@@ -20,7 +20,7 @@ Where no host adapter records events, the orchestrator runs `record` itself: `st
 
 ## Host profiles
 
-`session start` selects the profile from the active adapter's `report.profile` and returns it as `harness.profile`. Follow `harness.notes` for host operations.
+`session start` selects the profile from the active adapter's `report.profile` and returns it as `harness.profile`. Follow `harness.note` for host operations.
 
 - Activity profile: the host forwards activity events and allows wakeups. Full packets for every role except the orchestrator's own [ADVISE], which takes a brief; run `check` on wakeups.
 - Completion-only profile: the host reports only completion. The ledger holds packets with writable files, reviews of them, [JUDGE], [ADVISE] of a ledgered asker, and [ESCALATE]; every other dispatch takes a brief. ADVICE_NEEDED takes the fail path unless the host can continue the returned agent (`references/failures.md`).
@@ -50,12 +50,11 @@ Translate the selected model, options, isolation, stop, continuation and timeout
 ## Packet validation and plan creation
 
 ```bash
-node <skill dir>/scripts/supervise.mjs validate packet.json
 node <skill dir>/scripts/supervise.mjs init ledger-1.json --session <id> packet-1.json packet-2.json
 node <skill dir>/scripts/supervise.mjs add ledger-1.json --session <id> packet-3.json
 ```
 
-`init` and `add` accept `--session <id>` and `--preset <name>` after the ledger path; `--session` without `--preset` is allowed and implies the session's preset. `init` stores `preset` and `session` on the ledger; `add` sets them when absent. Sessions and ledgers store the resolved base/preset/registry snapshot and `preset_hash`. Ledger snapshots and hashes are audit copies; sessions enforce the hash. Attaching after the hash changes ASKs whether to keep the original snapshot or start a new run; a legacy session without a hash asks once. `session set --preset` and `!preset` explicitly resolve and store a new snapshot. `init` still needs at least one packet. With configured routing on the ledger, `record start` checks the task's alias and role with `checkAlias` (using the session when present) and throws when the pool does not allow it (`<id>: alias <alias> not allowed for <role>: pool <pool> is <level> (<source>[, until <resets_at>])[; needs approval]`). `record start` accepts `"fallback": true` only when the acquire reported the alias fallback-eligible (`ledger-events.md`). Base starts omit a lease and skip pool checks.
+`init` and `add` validate packets automatically and accept `--session <id>` and `--preset <name>` after the ledger path; `--session` without `--preset` is allowed and implies the session's preset. `init` stores `preset` and `session` on the ledger; `add` sets them when absent. Sessions and ledgers store the resolved base/preset/registry snapshot and `preset_hash`. Ledger snapshots and hashes are audit copies; sessions enforce the hash. Attaching after the hash changes ASKs whether to keep the original snapshot or start a new run; a legacy session without a hash asks once. `session set --preset` and `!preset` explicitly resolve and store a new snapshot. `init` still needs at least one packet. With configured routing on the ledger, `record start` checks the task's alias and role with `checkAlias` (using the session when present) and throws when the pool does not allow it (`<id>: alias <alias> not allowed for <role>: pool <pool> is <level> (<source>[, until <resets_at>])[; needs approval]`). `record start` accepts `"fallback": true` only when the acquire reported the alias fallback-eligible (`ledger-events.md`). Base starts omit a lease and skip pool checks. A live lease matching session, task, role and alias is trusted without double-counting projected usage.
 
 `init` rejects invalid packets, duplicate IDs, unknown dependencies, cycles, and overlapping writable files without a dependency ordering them. Writable entries name files relative to the repo root: no trailing `/`, no absolute or `..` paths; readable entries are only normalized and accept `.`, directories, and absolute or `..` paths. Overlap checks ignore case. `add` applies the same checks to the existing packets plus the new ones and appends them; it errors when the ledger does not exist. An explicit dependency permits sequential ownership of the same file. Starting an agent enforces dependency state and write ownership.
 
@@ -90,3 +89,7 @@ Both accept `--now <ISO timestamp>` for deterministic testing. `check` updates t
 Only the highest-priority pending action for a task is emitted per check, in the priority order above. A later check can emit another distinct action. Repeated checks do not repeat an action already emitted for that attempt and threshold.
 
 The adapter must handle every emitted action and record its outcome where relevant. `status` reports derived active minutes, current write ownership, and pending attention without changing the ledger; a `timed_out` task without `stop_confirmed_at` shows attention `confirm_stop`.
+
+## Run closeout and metrics
+
+`init` and `add` register their ledger on the session. `session end` releases terminal-task leases, warns for unfinished work, returns `invariant`, and appends a `runs` history row. Use `mcp__orchestrate__session` op `report` (optional `id`) or `node <skill dir>/scripts/budget.mjs report [--session <id>]` for active or ended run metrics.

@@ -4,6 +4,8 @@
 import { AskUser, listPresets, loadBasePreset, loadPreset, machineSettingsOf, nonDefaultSettings, parseArguments, presetHash, resolvePresetName, resolvedSnapshot } from "../resolve.mjs";
 import { BUSY, claimLease, listLeases, readLease, releaseLease } from "./leases.mjs";
 import { cleanupState } from "./cleanup.mjs";
+import { discoverCatalogue } from "./discovery.mjs";
+import { detectHarness, loadAdapters } from "./harness.mjs";
 import { boundWindowIdsFor, estimateOf, maxClaimEstimate, poolCostsSummary } from "./estimates.mjs";
 import { appendHistory } from "./history.mjs";
 import { classifyHeartbeat, describeHeartbeat, readHeartbeat } from "./heartbeat.mjs";
@@ -37,6 +39,7 @@ import {
   writeGlobalOverride,
   writeTrip,
 } from "./levels.mjs";
+import { ledgerSummary, readSessionUsage, sessionForRelease, terminalLeaseOutcome } from "./report.mjs";
 import { DEFAULT_MODE, MODES, SESSION_PACE_ACTIONS, activeSessionApprovals, createSession, deleteSession, listSessions, readSessionApproval, requireSession, updateSession, writeSessionApproval } from "./sessions.mjs";
 import {
   Ask,
@@ -46,6 +49,7 @@ import {
   createContext,
   isValidDate,
   listStateKeys,
+  SKILL_DIR,
   parseTime,
   registryOf,
   settingsOf,
@@ -75,6 +79,7 @@ const KEEP_ORIGINAL = "keep-original";
 const START_NEW = "start-new";
 const RESUME_CHOICES = [KEEP_ORIGINAL, START_NEW];
 const KEEP_ORIGINAL_HASH = "keep-original";
+const UNDISCOVERED_MODEL_REASON = "model not discovered";
 
 const done = (result) => ({ result });
 
@@ -153,8 +158,14 @@ async function openPreset(context, presetName) {
 }
 
 function decideAlias(context, { session, preset }, row, { ignorePace = false } = {}) {
-  const claim = { pool: row.pool, model: row.model, options: row.options ?? "" };
-  return resolveLevel(context, { pool: row.pool, model: row.model, ceiling: ceilingOf(preset, row.pool), session, claim, ignorePace });
+  if (row.unavailable) return unavailableDecision();
+  const claim = { pool: row.pool, model: row.model, model_spec: row.model_spec, options: row.options ?? "" };
+  return resolveLevel(context, { pool: row.pool, model: row.model, spec: row.model_spec, ceiling: ceilingOf(preset, row.pool), session, claim, ignorePace });
+}
+
+// A model the provider no longer offers is off, so a route falls through to its next alias like a tripped pool.
+function unavailableDecision() {
+  return { level: "off", source: "discovery", reason: UNDISCOVERED_MODEL_REASON, resets_at: null, binding: [], windows: [] };
 }
 
 function decidePool(context, { session, preset }, pool) {
@@ -194,10 +205,25 @@ function leaseTtlMinutes(preset, input) {
 
 // ---- sessions ----
 
+function describeModelResolution({ spec, model, source, kind, note, unavailable }) {
+  const detail = [source, note].filter(Boolean).join("; ");
+  if (unavailable) return `${spec} -> unavailable: ${unavailable} (${detail})`;
+  if (spec !== model) return `${spec} -> ${model} (${detail})`;
+  return `${model} (${kind === "pin" ? "pinned, " : ""}${detail})`;
+}
+
+// Rows whose cell already is the resolved id and carry no note add nothing to the header.
+function modelsLine(resolutions) {
+  const listed = resolutions.filter(({ spec, model, note, unavailable }) => spec !== model || note || unavailable);
+  return listed.length > 0 ? `models: ${listed.map(describeModelResolution).join(", ")}` : null;
+}
+
 async function describeSession(context, session, preset, sources) {
   const state = { session, preset };
   await loadUsage(context, preset.pools.map(({ pool }) => pool));
-  const header = `orchestrate: preset ${preset.name} (${sources.preset}), mode ${session.mode} (${sources.mode}), session ${session.id}`;
+  const firstLine = `orchestrate: preset ${preset.name} (${sources.preset}), mode ${session.mode} (${sources.mode}), session ${session.id}`;
+  const models = modelsLine(session.snapshot?.discovery?.resolutions ?? []);
+  const header = models ? `${firstLine}\n${models}` : firstLine;
   return {
     session: session.id,
     header,
@@ -206,14 +232,19 @@ async function describeSession(context, session, preset, sources) {
     preset_source: sources.preset,
     mode: session.mode,
     mode_source: sources.mode,
-    aliases: preset.models.map((row) => ({
-      alias: row.alias,
-      pool: row.pool,
-      provider: row.provider,
-      model: row.model,
-      options: row.options,
-      level: decideAlias(context, state, row).level,
-    })),
+    aliases: preset.models.map((row) => {
+      const decision = decideAlias(context, state, row);
+      return {
+        alias: row.alias,
+        pool: row.pool,
+        provider: row.provider,
+        model: row.model,
+        options: row.options,
+        level: decision.level,
+        ...(row.resolution ? { spec: row.model_spec, resolution: row.resolution } : {}),
+        ...(row.unavailable ? { reason: decision.reason } : {}),
+      };
+    }),
     routes: preset.routes,
     settings: preset.settings,
     pools: preset.pools.map(({ pool }) => describePoolDecision(context, state, pool)),
@@ -236,6 +267,15 @@ function resolveStartArguments(input) {
   }
 }
 
+// The preset is loaded unresolved only to learn its providers; the snapshot stores the resolved ids.
+async function snapshotWithDiscovery(context, name, source) {
+  const unresolved = name === "base" ? loadBasePreset() : loadPreset(name);
+  const catalogue = await discoverCatalogue(context, unresolved.models.map(({ provider }) => provider));
+  const snapshot = resolvedSnapshot(name, source, catalogue);
+  for (const warning of snapshot.discovery?.warnings ?? []) warn(context, warning);
+  return snapshot;
+}
+
 export async function sessionStart(context, input) {
   cleanupState(context);
   const { parsed, named } = resolveStartArguments(input);
@@ -243,9 +283,13 @@ export async function sessionStart(context, input) {
     throw new Ask(`detect.json maps to "${named.name}", but presets/${named.name}.md does not exist. Pick a preset.`, listPresets());
   }
   const sessionStub = { preset: named.name };
-  const preset = loadCurrentSessionPreset(context, sessionStub);
-  const snapshot = resolvedSnapshot(named.name, named.source);
-  const session = createSession(context, { preset: preset.name, mode: parsed.mode ?? DEFAULT_MODE, snapshot });
+  const current = loadCurrentSessionPreset(context, sessionStub);
+  const snapshot = await snapshotWithDiscovery(context, named.name, named.source);
+  const preset = presetFromSnapshot(context, snapshot, current.warnings);
+  const harness = detectHarness({ env: process.env, adapters: loadAdapters(SKILL_DIR) }).surface;
+  const thread = harness.session.keyEnv ? process.env[harness.session.keyEnv] || null : null;
+  const identity = { id: harness.id, ...(thread ? { key: thread } : {}), host_thread: thread };
+  const session = createSession(context, { preset: preset.name, mode: parsed.mode ?? DEFAULT_MODE, snapshot, harness: identity });
   const sources = { preset: named.source, mode: parsed.mode ? "argument" : "default", args: parsed.argsCount };
   return done(await describeSession(context, session, preset, sources));
 }
@@ -255,7 +299,7 @@ export async function sessionSet(context, input) {
   if (!mode && !presetName) throw new Error("session set needs --mode or --preset");
   if (mode && !MODES.includes(mode)) throw new Error(`--mode must be one of ${MODES.join(", ")}`);
   if (presetName && !listPresets().includes(presetName)) throw new Error(`unknown preset ${presetName}`);
-  const snapshot = presetName ? resolvedSnapshot(presetName, "argument") : null;
+  const snapshot = presetName ? await snapshotWithDiscovery(context, presetName, "argument") : null;
   const preset = snapshot ? presetFromSnapshot(context, snapshot) : null;
   const session = updateSession(context, input.sessionId, (entry) => {
     if (mode) entry.mode = mode;
@@ -267,7 +311,14 @@ export async function sessionSet(context, input) {
     }
   });
   const header = `orchestrate: preset ${session.preset} (${presetName ? "argument" : "session"}), mode ${session.mode} (${mode ? "argument" : "session"}), session ${session.id}`;
-  return done({ session: session.id, header, preset: session.preset, mode: session.mode, ...(preset ? { settings: preset.settings } : {}) });
+  return done({
+    session: session.id,
+    header,
+    preset: session.preset,
+    mode: session.mode,
+    ...(preset ? { settings: preset.settings } : {}),
+    ...(context.warnings.length > 0 ? { warnings: context.warnings } : {}),
+  });
 }
 
 // Choosing an option that changes what the blocked role would get lifts the session's pause; nothing else does.
@@ -282,7 +333,7 @@ function liftPause(context, sessionId) {
   return wasPaused;
 }
 
-export function sessionResume(context, input) {
+export async function sessionResume(context, input) {
   let session = requireSession(context, input.sessionId);
   if (input.decision !== undefined && !RESUME_CHOICES.includes(input.decision)) {
     throw new Error(`resume decision must be one of ${RESUME_CHOICES.join(", ")}`);
@@ -292,7 +343,10 @@ export function sessionResume(context, input) {
     const source = session.snapshot?.source ?? "argument";
     let snapshot;
     try {
-      snapshot = resolvedSnapshot(session.preset, source);
+      // keep-original reads only the hash; its stored ids stay, so nothing is rediscovered.
+      snapshot = input.decision === KEEP_ORIGINAL
+        ? resolvedSnapshot(session.preset, source)
+        : await snapshotWithDiscovery(context, session.preset, source);
     } catch (error) {
       if (input.decision !== KEEP_ORIGINAL || !session.snapshot) throw error;
     }
@@ -305,7 +359,11 @@ export function sessionResume(context, input) {
       }
     });
   }
-  return done({ session: session.id, resumed: liftPause(context, session.id) });
+  return done({
+    session: session.id,
+    resumed: liftPause(context, session.id),
+    ...(context.warnings.length > 0 ? { warnings: context.warnings } : {}),
+  });
 }
 
 export function sessionPace(context, input) {
@@ -318,9 +376,61 @@ export function sessionPace(context, input) {
   return done({ session: session.id, pace_ahead: session.pace_ahead ?? "default" });
 }
 
-export function sessionEnd(context, input) {
+async function closeoutLeases(context, session, summary) {
+  const released = [];
+  const held = [];
+  const leases = registryOf(context).pools.flatMap(({ pool }) => listLeases(context, pool))
+    .filter((lease) => lease.session === session.id);
+  for (const lease of leases) {
+    const outcome = terminalLeaseOutcome(summary, lease);
+    if (!outcome) {
+      held.push(lease.lease_id);
+      warn(context, `session ${session.id} still holds lease ${lease.lease_id}${lease.task ? ` for non-terminal or unknown task ${lease.task}` : " without a task"}`);
+      continue;
+    }
+    try {
+      const outcomeResult = await release(context, { leaseId: lease.lease_id, outcome });
+      if (outcomeResult.result.released) released.push(lease.lease_id);
+      else held.push(lease.lease_id);
+    } catch (error) {
+      held.push(lease.lease_id);
+      warn(context, `could not release lease ${lease.lease_id} at session end: ${error.message}`);
+      continue;
+    }
+    if (held.includes(lease.lease_id)) warn(context, `session ${session.id} still holds lease ${lease.lease_id}`);
+  }
+  return { released, held };
+}
+
+export async function sessionEnd(context, input) {
   const session = requireSession(context, input.sessionId);
-  return done({ session: session.id, ended: deleteSession(context, session.id) });
+  const summary = ledgerSummary(context, session);
+  for (const id of summary.pending) warn(context, `session ${session.id} ended with pending task ${id}`);
+  for (const id of summary.running) warn(context, `session ${session.id} ended with running or blocked task ${id}`);
+  const leases = await closeoutLeases(context, session, summary);
+  const invariant = { pending: summary.pending, running: summary.running, ...leases };
+  const ended = deleteSession(context, session.id);
+  appendHistory(context, "runs", {
+    event: "run",
+    session: session.id,
+    preset: session.preset,
+    mode: session.mode,
+    harness: session.harness?.id ?? null,
+    surface: session.harness?.surface ?? null,
+    host_thread: session.harness?.host_thread ?? session.harness?.key ?? null,
+    started_at: session.created_at,
+    ended_at: toIso(context.now),
+    ledgers: session.ledgers ?? [],
+    tasks: summary.tasks,
+    attempts: summary.attempts,
+    invariant,
+  });
+  const result = { session: session.id, ended };
+  if (Object.values(invariant).some((ids) => ids.length > 0)) {
+    result.invariant = Object.fromEntries(Object.entries(invariant).filter(([, ids]) => ids.length > 0));
+  }
+  if (context.warnings.length > 0) result.warnings = context.warnings;
+  return done(result);
 }
 
 // ---- acquire ----
@@ -346,8 +456,8 @@ function snapshotOf(windows) {
 }
 
 function claimEstimateMap(context, row) {
-  const claim = { pool: row.pool, model: row.model, options: row.options ?? "" };
-  return Object.fromEntries(boundWindowIdsFor(context, row.pool, row.model).map((id) => [id, estimateOf(context, claim, id)]));
+  const claim = { pool: row.pool, model: row.model, model_spec: row.model_spec, options: row.options ?? "" };
+  return Object.fromEntries(boundWindowIdsFor(context, row.pool, row.model, row.model_spec).map((id) => [id, estimateOf(context, claim, id)]));
 }
 
 function claimFor(context, state, row, { input, decision }) {
@@ -357,6 +467,7 @@ function claimFor(context, state, row, { input, decision }) {
     session: state.session.id,
     alias: row.alias,
     model: row.model,
+    model_spec: row.model_spec,
     options: row.options ?? "",
     role: input.role,
     task: input.task,
@@ -383,8 +494,8 @@ function okResult(row, decision, lease, { fallback, skipped, pace = null }) {
     source: decision.source,
     ...(decision.projected_percent !== undefined ? { projected_percent: decision.projected_percent } : {}),
     expires_at: lease.expires_at,
-    fallback,
-    skipped,
+    ...(fallback ? { fallback: true } : {}),
+    ...(skipped.length > 0 ? { skipped } : {}),
     ...(decision.forced ? { forced: true } : {}),
     ...paceDetails,
   };
@@ -807,6 +918,7 @@ function appendAcquireHistory(context, state, input, outcome) {
       event: "wait",
       session: state.session.id,
       role: input.role,
+      task: input.task ?? null,
       pools: outcome.fullPools.length > 0 ? outcome.fullPools : [...new Set(result.holders.map(({ pool }) => pool))],
       retry_at: result.retry_at,
       waited_s: result.pace?.action === "wait" ? 0 : acquireWaitedSeconds(context),
@@ -819,6 +931,7 @@ function appendAcquireHistory(context, state, input, outcome) {
       event: "pace_ahead",
       session: state.session.id,
       role: input.role,
+      task: input.task ?? null,
       alias: result.alias,
       pool: result.pool,
       level_until: result.level_until,
@@ -833,6 +946,7 @@ function appendAcquireHistory(context, state, input, outcome) {
       event: "blocked",
       session: state.session.id,
       role: input.role,
+      task: input.task ?? null,
       blockers: result.blocked.map(({ alias, pool, level, source }) => ({ alias, pool, level, source })),
       resume_at: result.resume_at,
     });
@@ -845,14 +959,16 @@ function appendAcquireHistory(context, state, input, outcome) {
     preset: state.preset.name,
     mode: state.session.mode,
     role: input.role,
+    task: input.task ?? null,
     alias: result.alias,
     pool: result.pool,
     model: modelKey(result.pool, result.model),
+    ...(outcome.lease?.model_spec ? { model_spec: outcome.lease.model_spec } : {}),
     ...(result.options ? { options: result.options } : {}),
     route_index: routeIndex < 0 ? null : routeIndex,
     ttl_min: leaseTtlMinutes(state.preset, input),
     lease_id: result.lease_id,
-    fallback: result.fallback,
+    fallback: result.fallback ?? false,
     waited_s: acquireWaitedSeconds(context),
     usage_at_acquire: outcome.lease?.usage_at_acquire ?? [],
     estimate: outcome.claimEstimate ?? {},
@@ -896,27 +1012,32 @@ export async function acquire(context, input) {
 
 // ---- release ----
 
-function recordRelease(context, lease, input) {
+async function recordRelease(context, lease, input) {
   try {
-    appendReleaseHistory(context, lease, input);
+    await appendReleaseHistory(context, lease, input);
   } catch (error) {
     warn(context, `could not record release history for ${lease.lease_id}: ${error.message}`);
   }
 }
 
-function appendReleaseHistory(context, lease, input) {
+async function appendReleaseHistory(context, lease, input) {
   const heldMinutes = (context.now - Date.parse(lease.acquired_at)) / MINUTE_MS;
+  const session = sessionForRelease(context, lease.session);
+  const { usage, usage_source } = await readSessionUsage(session, input.thread, { since: lease.acquired_at });
   appendHistory(context, "leases", {
     event: "release",
     lease_id: lease.lease_id,
     pool: lease.pool,
     model: typeof lease.model === "string" ? modelKey(lease.pool, lease.model) : null,
     role: lease.role,
+    task: lease.task ?? null,
     alias: lease.alias,
     session: lease.session,
     outcome: input.outcome,
     held_min: Math.round(heldMinutes * 10) / 10,
-    usage: input.usage ?? null,
+    thread: input.thread ?? null,
+    usage,
+    usage_source,
   });
 }
 
@@ -935,10 +1056,11 @@ export async function release(context, input) {
   const row = registryOf(context).pools.find((entry) => entry.pool.toLowerCase() === String(pool).toLowerCase());
   if (released && TRIP_KINDS.includes(input.outcome) && row) {
     await loadUsage(context, [row.pool]);
-    const key = input.outcome === "quota" ? quotaTripKey(context, row, lease?.model) : row.pool;
-    result.trip = { pool: row.pool, ...writeTrip(context, row, { key, kind: input.outcome, untilMs, reason: input.reason, model: lease?.model }) };
+    const modelSpec = lease?.model_spec ?? null;
+    const key = input.outcome === "quota" ? quotaTripKey(context, row, lease?.model, modelSpec) : row.pool;
+    result.trip = { pool: row.pool, ...writeTrip(context, row, { key, kind: input.outcome, untilMs, reason: input.reason, model: lease?.model, spec: modelSpec }) };
   }
-  if (released && lease) recordRelease(context, lease, input);
+  if (released && lease) await recordRelease(context, lease, input);
   return done({ ...result, warnings: context.warnings });
 }
 
@@ -1030,6 +1152,10 @@ function partialCandidates(context, text, preset) {
   return [...new Set([...pools, ...aliases, ...modelKeys].filter(matches))];
 }
 
+function rowTarget(row) {
+  return { key: modelKey(row.pool, row.model).toLowerCase(), pool: row.pool, model: row.model, spec: row.model_spec ?? null, warnings: [] };
+}
+
 function exactTarget(context, text, preset) {
   const lower = text.toLowerCase();
   const pool = registryOf(context).pools.find((row) => row.pool.toLowerCase() === lower);
@@ -1038,11 +1164,13 @@ function exactTarget(context, text, preset) {
     return { key: pool.pool.toLowerCase(), pool: pool.pool, model: null, warnings: [] };
   }
   const alias = preset?.models.find((row) => row.alias.toLowerCase() === lower);
-  if (alias) return { key: modelKey(alias.pool, alias.model).toLowerCase(), pool: alias.pool, model: alias.model, warnings: [] };
+  if (alias) return rowTarget(alias);
   const [poolText, ...modelParts] = lower.split(":");
   const literalPool = registryOf(context).pools.find((row) => row.pool.toLowerCase() === poolText);
   const model = modelParts.join(":");
   if (!literalPool || !model) return null;
+  const specified = preset?.models.find((row) => row.pool === literalPool.pool && row.model_spec?.toLowerCase() === model);
+  if (specified) return rowTarget(specified);
   const key = modelKey(literalPool.pool, model).toLowerCase();
   const warnings = knownModelKeys(context, preset).map((known) => known.toLowerCase()).includes(key) ? [] : [`model ${model} is not in the session preset or MODEL WINDOWS of pool ${literalPool.pool}`];
   return { key, pool: literalPool.pool, model, warnings };
@@ -1065,7 +1193,7 @@ async function targetFor(context, input) {
 }
 
 function resetOf(context, target) {
-  const own = target.model ? modelWindows(context, target.pool, target.model) : [];
+  const own = target.model ? modelWindows(context, target.pool, target.model, { spec: target.spec }) : [];
   const windows = own.length > 0 ? own : poolWindows(context, target.pool);
   return latestReset(windows, "ok");
 }
@@ -1148,7 +1276,7 @@ export async function setOverride(context, input) {
   if (input.here) {
     const current = requireSession(context, session.id);
     const preset = loadSessionPreset(context, current);
-    const decision = resolveLevel(context, { pool: target.pool, model: target.model, ceiling: ceilingOf(preset, target.pool), session: current });
+    const decision = resolveLevel(context, { pool: target.pool, model: target.model, spec: target.spec, ceiling: ceilingOf(preset, target.pool), session: current });
     const requestedLevel = input.level === "force" ? "ok" : input.level;
     if (rank(decision.level) > rank(requestedLevel) && decision.source !== "preset" && decision.source !== "session") {
       warn(context, `${target.key} requested ${input.level}, but ${decision.source} keeps it at ${decision.level}`);

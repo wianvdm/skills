@@ -1,5 +1,5 @@
 // Pool budget state and decisions: sessions, levels, machine-wide leases, overrides, trips, approvals.
-// Usage: node budget.mjs <session|acquire|release|check|status|report|set|clear|trip|untrip|approve|migrate|cmd> [arguments]
+// Usage: node budget.mjs <session|acquire|release|check|status|report|set|clear|trip|untrip|approve|cmd> [arguments]
 // JSON on stdout. Exit 1: ERROR on stderr. Exit 2: ASK ({"ask", "candidates"}). Exit 3: not dispatchable, JSON still on stdout.
 // The logic lives in core/; harness-specific usage readers live in ../adapters/.
 
@@ -24,7 +24,6 @@ import {
   untripPool,
 } from "./core/commands.mjs";
 import { renewLease as renewLeaseFile } from "./core/leases.mjs";
-import { migrateState } from "./core/migrate.mjs";
 import { reportSession } from "./core/report.mjs";
 import { Ask, MINUTE_MS, createContext } from "./core/state.mjs";
 
@@ -45,9 +44,9 @@ const VALUE_FLAGS = [
 ];
 const REPEATABLE_FLAGS = ["not-model"];
 const BOOLEAN_FLAGS = ["here", "text", "allow-fallback", "dry-run"];
-const USAGE = "Usage: node budget.mjs <session|acquire|release|check|status|report|set|clear|trip|untrip|approve|migrate|cmd> ...";
+const USAGE = "Usage: node budget.mjs <session|acquire|release|check|status|report|set|clear|trip|untrip|approve|cmd> ...";
 const SESSION_COMMANDS = ["start", "set", "resume", "end"];
-const POSITIONAL_COUNTS = { acquire: 1, release: 1, check: 2, status: 0, report: 0, set: 2, clear: 1, trip: 1, untrip: 1, approve: 1, migrate: 0 };
+const POSITIONAL_COUNTS = { acquire: 1, release: 1, check: 2, status: 0, report: 0, set: 2, clear: 1, trip: 1, untrip: 1, approve: 1 };
 
 function validatePositionals(command, positional) {
   if (command === "cmd" || (command === "session" && positional[0] === "start")) return;
@@ -138,7 +137,6 @@ function runCommand(context, command, positional, flags) {
   if (command === "trip") return tripPool(context, { pool: first, kind: flags.kind, until: flags.until, reason: flags.reason });
   if (command === "untrip") return untripPool(context, { pool: first, sessionId: flags.session });
   if (command === "approve") return approvePool(context, { pool: first, sessionId: flags.session, until: flags.until });
-  if (command === "migrate") return migrateState(context, { from: flags.from, dryRun: flags["dry-run"] === true }).then((result) => ({ result }));
   if (command === "cmd") return runUserCommand(context, { sessionId: flags.session, text: positional.join(" ") });
   throw new Error(USAGE);
 }

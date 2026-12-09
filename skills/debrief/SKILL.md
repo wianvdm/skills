@@ -3,7 +3,7 @@ name: debrief
 description: "Use on '/debrief', or before starting or resuming a ticket: a pasted ticket URL or id, or asking what task <n> needs, what is left on it, to explain or brief a ticket, or whether they are ready to start."
 argument-hint: "[preset] [fresh] [developer|stakeholder] <ticket URL | id>"
 metadata:
-  version: "v1.1.0"
+  version: "v1.2.0"
 ---
 
 # Debrief
@@ -53,8 +53,7 @@ What the ticket said and what Claude proposed never share a table, an id space, 
 |---|---|---|
 | new | No `state.md`, or `fresh` | Phases 1 to 8. `fresh` rewrites every file except `history.md`, which gains a Runs row |
 | delta | `state.md` with `report_status: complete`, or the user answers questions (`Q1 A, Q3 C`) | Re-ground what moved, settle answered questions; rewrite only changed files |
-| resume | `report_status: partial` | Read `last_phase_complete` first, re-run phases 1 and 2 without rewriting finished files, continue at the value read plus 1 (schema 3 migration exception: `references/state.md`) |
-| migrate | `state_schema` below 4 | Migrate (`references/state.md`), then delta or resume; an unconfirmed goal with no reserved Q runs the phase 5 goal gate and rewrites Understanding |
+| resume | `report_status: partial` | Read `last_phase_complete` first, re-run phases 1 and 2 without rewriting finished files, continue at the value read plus 1 |
 | manual | Tracker unreachable and `manual_fallback` on, or tracker `manual` | Phase 1 per `references/trackers/manual.md`, then 2 to 8; sources `manual`, confidence capped at `medium`; an existing `state.md` keeps its project and tracker |
 | blocked | A hard stop manual cannot fix | Stop and report, never a partial passed off as complete |
 

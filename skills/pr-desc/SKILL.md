@@ -3,7 +3,7 @@ name: pr-desc
 description: "Use on '/pr-desc', or when asked to write, draft, redo or publish a pull request description."
 argument-hint: "[preset | --preset <name>] [branch | PR number | PR URL]"
 metadata:
-  version: "v1.0.0"
+  version: "v1.1.0"
 ---
 
 # PR description
@@ -50,7 +50,7 @@ Purpose: give the reviewer an approved, reproducible description and preserve re
 Location: `<workspace>/.artifacts/<scope>/pr-desc/`.
 Scope: default `<scope>` is the branch name with `/` and `\` replaced by `-`; detached HEAD uses `detached-<short sha>`. A preset may refine the scope but cannot reverse scope and `pr-desc`. Resolve it once. Stop outside a Git worktree. Before the first write, require `git rev-parse --is-inside-work-tree` and `git check-ignore <dir>/probe` on the exact scope; never edit an ignore file or generate under `.tmp/`. Historical `.tmp/` evidence is read-only input.
 Authority: write only inside this scope locally. External actions remain reserved for an approved existing-PR publication under [publishing.md](references/publishing.md).
-Recovery: resume from `Phase` and append-only history. Inspect actual local and remote results before retrying. Create the next revision without reuse; never overwrite reviewed artifacts. Legacy `.artifacts/pr-desc/` is not migrated: when only legacy state exists, note that in one line and start fresh.
+Recovery: resume from `Phase` and append-only history. Inspect actual local and remote results before retrying. Create the next revision without reuse; never overwrite reviewed artifacts.
 
 | File | Required content | Mutation |
 |---|---|---|

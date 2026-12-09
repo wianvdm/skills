@@ -6,7 +6,7 @@ The report is a fixed set of small files. A person reads the master page, then `
 
 Purpose: tell the developer about to build (or a stakeholder) what the ticket asks, what exists, what they would be guessing, and whether they can start without guessing.
 
-Location: `<repo>/.artifacts/<ticket-id>/debrief/`, where `<repo>` is the Git top level (else the workspace root). When the preset's `legacy_location` names a directory that already exists for this id, keep using it, because existing reports and other documents link there; new ids use the default.
+Location: `<repo>/.artifacts/<ticket-id>/debrief/`, where `<repo>` is the Git top level (else the workspace root).
 
 Scope: one directory per ticket id, resolved once in phase 1 from the tracker's id and never moved mid-run. An explicit output path from the user overrides both.
 

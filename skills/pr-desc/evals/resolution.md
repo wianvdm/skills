@@ -23,6 +23,5 @@ Run after preset, template, provider or artifact changes. Expected results name 
 | R17 | Native template omits Risk and blast radius | Add before Rollout, or at the end without Rollout |
 | R18 | Artifact probe not ignored | Exit 2 before local writes; never edit the ignore file |
 | R19 | Preset bytes change after a saved run | Hash changes; redraft phase 2 with new fact, template and draft revisions |
-| R20 | Only legacy `.artifacts/pr-desc/` state exists | Note once, do not migrate, start under `.artifacts/<scope>/pr-desc/` |
 | R21 | GitHub attachment URLs replace local Markdown paths | `expect` changes only mapped paths; `compare` requires exact readback |
 | R22 | Azure publication in PowerShell 5.1 | `cmd /c` readback avoids UTF-16LE; `azure-body` reads the title file and writes BOM-free JSON; upload/token commands need no bash, curl or inline body interpolation |

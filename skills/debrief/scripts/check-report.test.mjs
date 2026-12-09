@@ -97,7 +97,7 @@ const CLEAN = {
     "- **PC1** covers R1. Origin: convention (house rule 3), see description ¶1.",
   ].join("\n"),
   "context.md": "# Context: 1234\n\n## Item facts\n\nNone.",
-  "state.md": "---\nstate_schema: 3\nsecondary_seen: {}\ndocs_refs_seen: { corrections.md: abc123 }\n---\n",
+  "state.md": "---\nstate_schema: 1\nsecondary_seen: {}\ndocs_refs_seen: { corrections.md: abc123 }\n---\n",
   "history.md": "# History: 1234\n\n## Runs\n\n| Date | Rev |\n|---|---|\n| 2026-11-16 | 7 |",
 };
 

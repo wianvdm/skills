@@ -23,10 +23,10 @@ Compare goal text and provenance directly; there is no goal hash. Re-confirm onl
 | `confirmed` or `sourced` | The source text for the end goal was amended | **Re-confirm the pair**: run the phase 5 goal gate against the amended text |
 | `confirmed` or `sourced` | Any serving R is **Amended**, **Withdrawn** or **Contested** | **Re-confirm only the affected Ds**: run the phase 5 goal gate for those Ds with the end goal shown as carried context |
 | `confirmed` | A later source contradicts the goal | **Conflicts row and hard stop**, never a silent edit or downgrade |
-| `unconfirmed`; `goal_question` empty | Migrated or never gated | **Gate required**: run the phase 5 goal gate and rewrite Understanding, including numbered D conditions and a reserved first-open goal Q |
+| `unconfirmed`; `goal_question` empty | Never gated | **Gate required**: run the phase 5 goal gate and rewrite Understanding, including numbered D conditions and a reserved first-open goal Q |
 | `unconfirmed`; `goal_question` set | Still unconfirmed | **Carried open**: keep the reserved goal Q id and its first-open position |
 
-A moved repo head or a change to a non-serving R does not re-open the goal. Schema 3's missing goal keys migrate to unconfirmed before this pass ([references/state.md](state.md)).
+A moved repo head or a change to a non-serving R does not re-open the goal.
 
 ## Requirements
 

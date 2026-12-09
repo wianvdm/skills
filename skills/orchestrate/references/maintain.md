@@ -166,7 +166,7 @@ Version = sha256 over sorted relative paths and contents of `scripts/**/*.mjs`, 
 - `trips/<pool or pool:model>.json`: `{schema, level:"off", at, until, kind:"quota"|"rate_limit", strikes, reason}`
 - `approvals/<pool>.json`: `{schema, at, until}`
 - `leases/<pool>/<slot>.json`: `{schema, lease_id, pool, slot, session, alias, model, options, role, task, usage_at_acquire, acquired_at, expires_at}`
-- `sessions/<id>.json`: `{schema, id, preset, mode, resolved, preset_hash, harness?: {id, key?, host_thread}, ledgers?, created_at, updated_at, overrides: {<key>: {level, set_at, expires_at, duration}}, approvals?: {<pool>: {at, until}}, pace_ahead?, paused: null|{at, role, reason, resume_at, blocked?, pace?, options}}`. `resolved` snapshots base/preset/registry routing and settings. Attach asks keep-original or start-new when `preset_hash` changes; legacy sessions without it ask once. `session set --preset` and `!preset` store a fresh snapshot. Session override levels include `ok` and `force`; overrides store and show `duration` like global ones. `pace_ahead` is the session's `!pace` choice; `default` deletes it. Pause `options` and pace detail return with a `paused` result; `approvals` appears with the first session-scoped approval.
+- `sessions/<id>.json`: `{schema, id, preset, mode, resolved, preset_hash, harness?: {id, key?, host_thread}, ledgers?, created_at, updated_at, overrides: {<key>: {level, set_at, expires_at, duration}}, approvals?: {<pool>: {at, until}}, pace_ahead?, paused: null|{at, role, reason, resume_at, blocked?, pace?, options}}`. `resolved` snapshots base/preset/registry routing and settings. Attach asks keep-original or start-new when `preset_hash` changes; a session with no resolved snapshot or hash is unsupported state: commands error and leave it untouched, so start a new session. `session set --preset` and `!preset` store a fresh snapshot. Session override levels include `ok` and `force`; overrides store and show `duration` like global ones. `pace_ahead` is the session's `!pace` choice; `default` deletes it. Pause `options` and pace detail return with a `paused` result; `approvals` appears with the first session-scoped approval.
 
 A pause whose `resume_at` is set ends at `resume_at`, ignored on read like other expiries; `resume_at: null` stays until lifted.
 
@@ -178,7 +178,7 @@ Before creating a session, `session start` deletes expired overrides, quota trip
 
 ## Usage history
 
-History lives in `$ORCHESTRATE_HISTORY_DIR`, else in `history` beside the state dir (`~/.orchestrate-state/history` next to the default `v2`, so a run with only `ORCHESTRATE_STATE_DIR` set never touches the real history dir), outside state cleanup and migration. Monthly UTC JSON Lines files `leases-YYYY-MM.jsonl`, `samples-YYYY-MM.jsonl` and `runs-YYYY-MM.jsonl` contain one object per line with `v: 1` and ISO `at`. Appends are best-effort: failures warn without changing a budget command's outcome or exit code. Reads skip blank, torn, and interleaved invalid lines. Session start and each sampler run delete only these three stream types when their month is more than `HISTORY_RETENTION_MONTHS` (3) whole months before the current UTC month.
+History lives in `$ORCHESTRATE_HISTORY_DIR`, else in `history` beside the state dir (`~/.orchestrate-state/history` next to the default `v2`, so a run with only `ORCHESTRATE_STATE_DIR` set never touches the real history dir), outside state cleanup. Monthly UTC JSON Lines files `leases-YYYY-MM.jsonl`, `samples-YYYY-MM.jsonl` and `runs-YYYY-MM.jsonl` contain one object per line with `v: 1` and ISO `at`. Appends are best-effort: failures warn without changing a budget command's outcome or exit code. Reads skip blank, torn, and interleaved invalid lines. Session start and each sampler run delete only these three stream types when their month is more than `HISTORY_RETENTION_MONTHS` (3) whole months before the current UTC month.
 
 Lease records:
 
@@ -288,20 +288,6 @@ Acquire results: ok = `{status:"ok", lease_id, alias, pool, provider, model, opt
 ## Run reports
 
 `mcp__orchestrate__session` op `report` accepts optional `id` (default bound session); `budget.mjs report [--session <id>]` defaults to the newest active session, else newest run. Active reports use the session file and now; ended reports use the `runs` row. Compact JSON contains `{session, wall_s, orchestrator, children, tasks, invariant, usage_source}`. The harness reader supplies orchestrator turns and tool calls between run boundaries; lease history supplies child dispatches, releases, waits and adapter-read usage. Missing orchestrator data is null with `usage_source` explaining why.
-
-## Migrating v1 state
-
-```bash
-node <skill dir>/scripts/budget.mjs migrate [--from <dir>] [--dry-run]
-```
-
-`migrate` reads v1 from `--from` (default `~/.orchestrate-state`, the v1 root, never the v2 dir) and writes v2 without deleting or editing v1. A missing source directory is an error. Output: `{migrated:[{file, key, level, expires_at}], skipped:[{file, reason}]}`. Trip and approval entries report their stored `until` as `expires_at`; approvals report level `reserve`. It is idempotent.
-
-- Overrides: a registry pool name maps to that pool; an alias in exactly one model key across all presets maps to that key. Several keys skip with `ambiguous alias`; none skip with `unknown`. Level `ok` skips with `would loosen`; expired entries skip. Null `expires_at` becomes until reset at the target's latest known window reset; no known reset keeps it until cleared with a warning. An existing v2 override skips with `exists`.
-- Trips: copy active registry pool trips, with `strikes` 1 for rate_limit; skip expired or unknown-pool ones.
-- Approvals: copy active registry pool approvals machine-wide; skip expired or unknown-pool ones.
-
-Cutover replaces the live skill only after hands-on testing and remains the user's step, not part of the draft.
 
 ## Known limits
 

@@ -3,7 +3,7 @@ name: loop
 description: Use on '/loop', or when the user asks to repeat a workflow until a goal is complete, run a named implementation or review cycle, or resume a suspended workflow. Coordinates skills and delegated decisions without weakening their hard stops.
 argument-hint: "[preset] [instructions] | --resume [scope] | --status [scope] | --stop [scope]"
 metadata:
-  version: "v1.0.0"
+  version: "v1.1.0"
 ---
 
 # Loop
@@ -91,7 +91,7 @@ Use `scripts/loop_state.mjs`; `references/state.md` documents the run format, co
 
 Initialize confirmed runs with `init <run.json|-> [--preset <path>]`; omit `--preset` for base. Resume with `resume [scope] [--preset <path>] [--keep-cycle]`; named-preset runs resume with `--preset <path>`. Refusal on preset-hash or skill-version drift requires `--keep-cycle` after the user chooses the stored cycle; never silently change workflows.
 
-State lives at `.artifacts/loop/<scope>/state.json`. `.artifacts/loop/<scope>/` reverses the repo's `.artifacts/<scope>/<skill>/` layout; known exception pending the overseer port.
+State lives at `.artifacts/<scope>/loop/state.json`.
 
 Select scope once: ticket, established scope, then branch with slashes replaced by hyphens. Never replace a run.
 

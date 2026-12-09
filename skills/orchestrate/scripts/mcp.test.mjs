@@ -2091,6 +2091,30 @@ test("resume: MCP attach ASKs when only registry bytes change", async () => {
   }
 });
 
+test("resume: MCP attach rejects a session without a resolved snapshot without changing it", async () => {
+  const fixture = createFixtureEnv("mcp-resume-unsupported-");
+  const started = runBudgetCli(fixture, ["session", "start"]);
+  assert.equal(started.status, 0, started.stderr);
+  const sessionId = JSON.parse(started.stdout).session;
+  const path = join(fixture.stateDir, "sessions", `${sessionId}.json`);
+  const corrupted = JSON.parse(readFileSync(path, "utf8"));
+  delete corrupted.snapshot;
+  delete corrupted.preset_hash;
+  const before = JSON.stringify(corrupted);
+  writeFileSync(path, before, "utf8");
+  const server = spawnMcp(fixture);
+  try {
+    await server.initialize();
+    const attached = await server.callTool("session", { op: "attach", id: sessionId });
+    assert.equal(attached.isError, true);
+    assert.equal(attached.content[0].text, `ERROR: Session ${sessionId} file has no resolved snapshot and is unsupported; start a new session.`);
+    assert.equal(readFileSync(path, "utf8"), before);
+  } finally {
+    await server.close();
+    rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
 test("R42-1: attach warns for an invalid preset and ASKs for a deleted preset", async () => {
   for (const kind of ["invalid", "deleted"]) {
     const fixture = createFixtureEnv(`mcp-attach-${kind}-preset-`);

@@ -7,6 +7,14 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 const scriptPath = fileURLToPath(new URL("./check.mjs", import.meta.url));
+const OVERSEER_HOOKS_BLOCK = [
+  "hooks:",
+  "  PreToolUse:",
+  "    - matcher: \"Edit|Write|NotebookEdit|Bash|PowerShell|Agent|Task\"",
+  "      hooks:",
+  "        - type: command",
+  "          command: 'node \"$HOME/.claude/skills/overseer/hooks/guard.mjs\" || node \"${CLAUDE_PROJECT_DIR}/.claude/skills/overseer/hooks/guard.mjs\"'",
+].join("\n");
 
 function createSkill(t, files) {
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(), "skill-check-"));
@@ -243,6 +251,43 @@ test("continues validating known fields alongside unknown fields", (t) => {
   assert.equal(result.status, 1);
   assert.match(result.findings.errors.join("\n"), /unsupported mapping or sequence shape for description/);
   assert.match(result.findings.warnings.join("\n"), /unknown frontmatter field license/);
+});
+
+test("accepts the installed overseer hooks block as opaque frontmatter", (t) => {
+  const files = validSkill();
+  files["SKILL.md"] = files["SKILL.md"].replace("---\n\n# Valid", `${OVERSEER_HOOKS_BLOCK}\n---\n\n# Valid`);
+  const result = check(createSkill(t, files));
+  assert.equal(result.status, 0);
+  assert.deepEqual(result.findings.errors, []);
+  const hooksWarnings = result.findings.warnings.filter((warning) => warning.includes("hooks frontmatter"));
+  assert.deepEqual(hooksWarnings, [
+    "SKILL.md: hooks frontmatter block is harness-specific; not validated",
+  ]);
+});
+
+test("rejects an inline scalar hooks value", (t) => {
+  const files = validSkill();
+  files["SKILL.md"] = files["SKILL.md"].replace("---\n\n# Valid", "hooks: enabled\n---\n\n# Valid");
+  const result = check(createSkill(t, files));
+  assert.equal(result.status, 1);
+  assert.match(result.findings.errors.join("\n"), /hooks frontmatter block requires an empty inline value/);
+  assert.deepEqual(result.findings.warnings, []);
+});
+
+test("continues parsing fields after a hooks block", (t) => {
+  const files = validSkill();
+  files["SKILL.md"] = files["SKILL.md"].replace("description:", `${OVERSEER_HOOKS_BLOCK}\ndescription:`);
+  files["SKILL.md"] = files["SKILL.md"].replace(
+    "---\n\n# Valid",
+    "metadata:\n  version: v1.2.0\n---\n\n# Valid",
+  );
+  const result = check(createSkill(t, files));
+  assert.equal(result.status, 0);
+  assert.deepEqual(result.findings.errors, []);
+  const hooksWarnings = result.findings.warnings.filter((warning) => warning.includes("hooks frontmatter"));
+  assert.deepEqual(hooksWarnings, [
+    "SKILL.md: hooks frontmatter block is harness-specific; not validated",
+  ]);
 });
 
 test("counts terminal sentence punctuation without treating URLs as paths", (t) => {

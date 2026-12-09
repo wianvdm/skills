@@ -9,10 +9,10 @@ State scopes are append-only. Do not overwrite an existing run, including a comp
 Resolve the scope and check the artifact path before writing the run configuration:
 
 ```bash
-git check-ignore -q .artifacts/loop/<scope>/probe
+git check-ignore -q .artifacts/<scope>/loop/probe
 ```
 
-Create `.artifacts/loop/<scope>/run.json`:
+Create `.artifacts/<scope>/loop/run.json`:
 
 ```json
 {
@@ -43,7 +43,7 @@ Create `.artifacts/loop/<scope>/run.json`:
 Initialize a named-preset run, or omit `--preset` for the base cycle:
 
 ```bash
-node <skill-dir>/scripts/loop_state.mjs init .artifacts/loop/<scope>/run.json --preset <preset-path>
+node <skill-dir>/scripts/loop_state.mjs init .artifacts/<scope>/loop/run.json --preset <preset-path>
 ```
 
 The runner records the preset name, absolute path, SHA-256 and the skill's `metadata.version` in `state.json`. It repeats the Git-ignore check before writing, uses atomic replacement and assumes one state writer at a time. Every JSON file argument accepts `-` for stdin.
@@ -147,4 +147,4 @@ Suspension and stopping preserve the unresolved step. After resuming, inspect po
 
 ## Preset changes
 
-A named-preset run requires `resume --preset`; the runner refuses preset hash or skill-version drift and prints the stored and current values. After a user decision, `--keep-cycle` retains the stored cycle and records the drift in `run_resumed`. Otherwise stop and create a new run under a new scope. Never replace the cycle in place. Legacy state without `skill_version` skips only that comparison.
+A named-preset run requires `resume --preset`; the runner refuses preset hash or skill-version drift and prints the stored and current values. After a user decision, `--keep-cycle` retains the stored cycle and records the drift in `run_resumed`. Otherwise stop and create a new run under a new scope. Never replace the cycle in place. A stored preset without `skill_version` is corrupt or unsupported and cannot be resumed.

@@ -6,8 +6,7 @@ Delete this comment when filling.
 -->
 ---
 skill: debrief
-version: 3
-state_schema: 4
+state_schema: 1
 owner: debrief
 key: debrief-{Id}
 work_item: {Id}

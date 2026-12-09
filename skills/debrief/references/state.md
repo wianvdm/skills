@@ -26,18 +26,18 @@ A run that dies keeps the previous `*_seen` keys, so the next run's delta is sti
 | `comment_ids_seen`, `attachment_ids_seen` | Detect new or replaced sources |
 | `repo_head_seen` | The commit grounding ran against; moves independently of the ticket |
 | `docs_refs_seen` | The ref each consulted docs-layer document was verified at. A moved ref makes every requirement that cited it stale |
-| `preset`, `preset_hash`, `tracker` | The profile the report was written under. Base-only runs hash `references/default-profile.md`; preset runs hash the base bytes followed by the selected preset bytes, using the first 12 hex of sha256. A changed hash on delta or resume asks keep-or-fresh (`SKILL.md` Branches). Older preset-run reports mismatch once under this algorithm and get the same ask; `state_schema` stays `4` |
+| `preset`, `preset_hash`, `tracker` | The profile the report was written under. Base-only runs hash `references/default-profile.md`; preset runs hash the base bytes followed by the selected preset bytes, using the first 12 hex of sha256. A changed hash on delta or resume asks keep-or-fresh (`SKILL.md` Branches) |
 | `last_phase_complete`, `report_status` | Drive the resume branch. `partial` from the first write until phase 8, so `partial` on arrival means a run died. Resume at `last_phase_complete + 1` |
 | `parent_report` | A child's link to its parent's master page when one exists on disk. Phase 5 inherits a confirmed goal and its provenance from it. Never generate the parent to fill it |
 | `goal_status` | `confirmed`, `sourced` or `unconfirmed`. An unconfirmed goal caps readiness at Amber |
 | `goal_text` | `End goal:` line plus D lines, verbatim. Compared through cited source amendments, never a hash |
 | `goal_confirmed_by`, `goal_confirmed_at` | `user` or `author` and YYYY-MM-DD for confirmation; plain-language source citation and source date when known for sourced; empty when unconfirmed |
 | `goal_question` | The reserved open goal Q id, or empty once confirmed or sourced |
-| `state_schema` | Currently `4`. Bump it when the layout changes |
+| `state_schema` | Currently `1`. Bump it when the layout changes |
 
 ## Tables in `state.md`
 
-Sources Seen, Requirements Tracked, Proposed Criteria, Assumptions Tracked, Questions Tracked, Conflicts, Established Facts, Depth of Understanding. Columns are fixed by the template. Questions Tracked was added to schema 3 in place, before the skill shipped; it needs no migration. The rules:
+Sources Seen, Requirements Tracked, Proposed Criteria, Assumptions Tracked, Questions Tracked, Conflicts, Established Facts, Depth of Understanding. Columns are fixed by the template. The rules:
 
 - **Ids are stable and never reused.** `R`, `PC`, `A` and `D` are four separate id spaces and never merge (the sourced/proposed line, [references/acceptance-criteria.md](acceptance-criteria.md)). A withdrawn requirement keeps its id. D text and provenance live in the goal keys; D-to-R coverage lives in `board.md`, never in board table rows.
 - **`Grounded at`** is the repo commit the evidence ran against. A carried status keeps its original value; only fresh evidence updates it.
@@ -56,34 +56,8 @@ The most valuable row: an assumption going `unresolved` to `holds` because the u
 
 A changed ticket title is a Corrections row (old title, new title, rev), and the title is treated as an amended source. Record goal wording, status and provenance changes in Corrections too, including confirmation and re-confirmation triggers.
 
-## Migrating schema 1
-
-A folder with `state_schema: 1` (one `debrief-<id>.md`, history inside `state.md`) migrates on its next run, before the delta:
-
-1. Move Requirement History, Assumption History and Runs from `state.md` into a new `history.md`.
-2. Split the old report into the child files by section, using the templates. Content is carried, not re-derived.
-3. Move `eval-*/`, `q-*/` and similar evidence folders under `evidence/`.
-4. Set `state_schema: 2`, record the migration in `history.md` Corrections, and continue with schema 2.
-
-## Migrating schema 2
-
-Schema 2 predates presets and trackers; every schema-2 folder came from Azure Boards.
-
-1. Add `preset` (the preset resolved for this run), `preset_hash`, and `tracker: ado`.
-2. Rename each `<source>_date_updated_seen` key to an entry in `secondary_seen` (`{ <source>: <value> }`).
-3. Set `state_schema: 3`, and record the migration in `history.md` Corrections.
-4. Leave the folder where it is (`references/report.md` Artifacts, legacy location).
-
-## Migrating schema 3
-
-Schema 3 has no goal keys. Read missing goal keys as `goal_status: unconfirmed`, never as confirmed.
-
-1. Add `goal_status: unconfirmed`, `goal_confirmed_by`, `goal_confirmed_at` and `goal_question`, with empty values for the last three. Carry an existing Understanding end goal and done text into `goal_text`, with the first line labelled `End goal:`, without re-deriving them; leave it empty when none exists. Phase 5 numbers the D conditions and runs the goal gate.
-2. Set `state_schema: 4` and record the migration in `history.md` Corrections.
-3. Continue with delta or resume. A partial schema 3 report at phase 5 or later resumes at phase 5 so the goal gate and new Understanding land before later phases; progress writes still never lower `last_phase_complete`. Do not infer confirmation from an old Green verdict.
-
 ## Hard stop
 
 If the fresh fetch contradicts the state in a way neither this file nor references/state-delta.md covers, stop and ask. Examples: the id resolves to nothing, the item moved project, or its type changed. That is a hard stop, not a merge decision.
 
-An unsupported `state_schema` (above 4) or corrupt frontmatter: stop, leave the files untouched, and say what was found.
+A `state_schema` other than `1` (including a missing value) or corrupt frontmatter: stop, leave the files untouched, and say what was found.

@@ -27,13 +27,13 @@ Leading words naming an existing preset or mode (`fast`, `balanced`, `cheap`, de
 
 With no preset files or registry, start returns `orchestrate: preset base (base), mode balanced (default)` plus an advisory warning. Follow the result's `harness.note` and dispatch host-native without acquire/release. Base has no route aliases, pool caps, usage readings, pace actions or budget enforcement; sessions and ledgers still work. A settings-only preset omits `POOLS`, `MODELS` and `ROUTES` and retains base advisory dispatch. A preset with routing tables layers them on the base workflow; presets never stack.
 
-Sessions and ledgers store a resolved base/preset/registry snapshot and `preset_hash`. Attaching when the hash changed asks whether to keep the original snapshot or start a new run; legacy sessions without a hash ask once. `session set --preset` and `!preset` explicitly resolve and store a new snapshot.
+Sessions and ledgers store a resolved base/preset/registry snapshot and `preset_hash`. Attaching when the hash changed asks whether to keep the original snapshot or start a new run. `session set --preset` and `!preset` explicitly resolve and store a new snapshot.
 
 Without Node, resolve the same order by reading files and hand-write packets. Disclose unavailable ledgers, leases, budget enforcement and enforced time limits.
 
 ## Install the MCP server
 
-Run `node scripts/install.mjs [--harness <id>] [--json]` to print registration instructions; it writes nothing. Harness folders under `adapters/harness/<id>/` supply registration through optional `register.mjs`; without one, the installer prints a generic stdio entry. The JSON form prints `{harness, entry, commands, permission}`. An explicit `--harness` keeps the legacy session-adapter pin; otherwise registration uses the adapter's detection hook, then generic.
+Run `node scripts/install.mjs [--harness <id>] [--json]` to print registration instructions; it writes nothing. Harness folders under `adapters/harness/<id>/` supply registration through optional `register.mjs`; without one, the installer prints a generic stdio entry. The JSON form prints `{harness, entry, commands, permission}`. An explicit `--harness` keeps the selected session-adapter pin; otherwise registration uses the adapter's detection hook, then generic.
 
 The installer forwards only allowlisted non-secret `ORCHESTRATE_*` configuration: state, history, preset, registry, usage-cache, wait and heartbeat paths or settings. It refuses variable names containing `TOKEN`, `SECRET`, `PASSWORD` or `KEY`. Never put secrets in `ORCHESTRATE_*` variables. Run the printed registration yourself at cutover and follow the adapter's reconnect instructions.
 
@@ -190,7 +190,6 @@ All examples run `node scripts/...` from the skill directory and require Node 22
 | `trip <pool\|pool:model> --kind <quota\|rate_limit> [--until <ISO>] [--reason <text>]` | Record an active trip and return its `key` (`rate_limit` backs off exponentially and uses pool windows only); only release quota selects a model key from the binding window | `-` |
 | `untrip <pool\|pool:model> [--session <id>]` | Clear an active trip; returns `{untripped, existed}` | `!budget <key> untrip` |
 | `approve <pool> --session <id> [--until <ISO>]` | Approve preset or override reserve until its level close or 24h fallback; pace-only off never qualifies. Scope is session-only when no non-session input binds reserve or stricter | `-` |
-| `migrate [--from <dir>] [--dry-run]` | Copy active v1 overrides, trips, and approvals into v2 state | `-` |
 | `cmd --session <id> [--text] "<text>"` | Parse and run a user `!` command verbatim; output adds `command` except for `!mode` and `!preset` | Any `!` command |
 
 Session results: start returns `{session, header, args, preset, preset_source, mode, mode_source, aliases, routes, pools, warnings}` filtered to the session preset, plus `settings`; MCP also returns `harness`. Base has empty aliases, routes and pools. `header` is `orchestrate: preset <p> (<source>), mode <m> (<source>), session <id>`. Set returns only `{session, header, preset, mode}` plus `settings` for a preset change.
@@ -250,19 +249,3 @@ Thresholds, lease TTLs, the cheap-session share, the MCP wait budget, trivial-ta
 ## Adding a preset or adapter
 
 Start from `assets/preset.example.md`, `assets/pools.example.md` and `assets/detect.example.json`. Add usage readers as `adapters/<name>.mjs` exporting `readUsage(source, { now, signal })` and optionally `readThreadUsage(threadId, { since, until })`; add harnesses as `adapters/harness/<id>/` folders with a `usage` reader declaration. Run `node scripts/resolve.mjs` to validate routing. See [references/maintain.md](references/maintain.md) for both adapter contracts and all configuration grammar.
-
-User-local `presets/`, `pools.md` and `<skill dir>/references/models.md` are not shipped. A mirror sync from this repo to an installed skill can delete them: back them up first or use `ORCHESTRATE_PRESETS_DIR` and `ORCHESTRATE_REGISTRY` outside the skill. Keep model notes outside mirrored references as well.
-
-## Migrating from v1 and rolling back
-
-Run `migrate` to copy active v1 state into v2 without editing or deleting `~/.orchestrate-state`:
-
-```bash
-node scripts/budget.mjs migrate --dry-run
-node scripts/budget.mjs migrate
-```
-
-- `--from <dir>` overrides the v1 source root (default `~/.orchestrate-state`, never the `v2` subdirectory).
-- Migration is idempotent: existing v2 overrides skip with `exists`, ambiguous or unknown targets report under `skipped`, and source v1 files stay untouched.
-
-To roll back to v1, switch the installed skill back to the v1 copy; because `migrate` leaves `~/.orchestrate-state` intact, v1 continues using its original state files (and you may optionally remove `~/.orchestrate-state/v2`).

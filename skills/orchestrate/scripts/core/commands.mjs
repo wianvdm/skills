@@ -106,10 +106,7 @@ function loadCurrentSessionPreset(context, session) {
     warn(context, BASE_WARNING);
     return loadBasePreset();
   }
-  if (!listPresets().includes(session.preset)) {
-    if (session.snapshot) throw resumeAsk(session, false);
-    throw new Error(`unknown preset ${session.preset}`);
-  }
+  if (!listPresets().includes(session.preset)) throw resumeAsk(session);
   return loadPresetWithWarnings(context, session.preset);
 }
 
@@ -127,19 +124,24 @@ function presetFromSnapshot(context, snapshot, warnings = []) {
   };
 }
 
-function resumeAsk(session, legacy) {
-  const reason = legacy ? "has no resolved snapshot" : `preset or registry changed (stored ${session.preset_hash})`;
+function resumeAsk(session) {
   return new Ask(
-    `Session ${session.id} ${reason}. Answer "!resume ${KEEP_ORIGINAL}" to use the stored routes/settings, or "!resume ${START_NEW}" to resolve the current bytes.`,
+    `Session ${session.id} preset or registry changed (stored ${session.preset_hash}). Answer "!resume ${KEEP_ORIGINAL}" to use the stored routes/settings, or "!resume ${START_NEW}" to resolve the current bytes.`,
     RESUME_CHOICES,
   );
 }
 
+export function assertSessionResolved(session) {
+  if (!session.preset_hash || !session.snapshot) {
+    throw new Error(`Session ${session.id} file has no resolved snapshot and is unsupported; start a new session.`);
+  }
+}
+
 function loadSessionPreset(context, session) {
-  if (session.preset_hash === KEEP_ORIGINAL_HASH && session.snapshot) return presetFromSnapshot(context, session.snapshot);
+  assertSessionResolved(session);
+  if (session.preset_hash === KEEP_ORIGINAL_HASH) return presetFromSnapshot(context, session.snapshot);
   const current = loadCurrentSessionPreset(context, session);
-  if (!session.preset_hash || !session.snapshot) throw resumeAsk(session, true);
-  if (session.preset_hash !== presetHash(current)) throw resumeAsk(session, false);
+  if (session.preset_hash !== presetHash(current)) throw resumeAsk(session);
   return presetFromSnapshot(context, session.snapshot, current.warnings ?? []);
 }
 
@@ -335,12 +337,13 @@ function liftPause(context, sessionId) {
 
 export async function sessionResume(context, input) {
   let session = requireSession(context, input.sessionId);
+  assertSessionResolved(session);
   if (input.decision !== undefined && !RESUME_CHOICES.includes(input.decision)) {
     throw new Error(`resume decision must be one of ${RESUME_CHOICES.join(", ")}`);
   }
   if (!input.decision) loadSessionPreset(context, session);
   if (input.decision) {
-    const source = session.snapshot?.source ?? "argument";
+    const source = session.snapshot.source ?? "argument";
     let snapshot;
     try {
       // keep-original reads only the hash; its stored ids stay, so nothing is rediscovered.
@@ -348,10 +351,10 @@ export async function sessionResume(context, input) {
         ? resolvedSnapshot(session.preset, source)
         : await snapshotWithDiscovery(context, session.preset, source);
     } catch (error) {
-      if (input.decision !== KEEP_ORIGINAL || !session.snapshot) throw error;
+      if (input.decision !== KEEP_ORIGINAL) throw error;
     }
     session = updateSession(context, session.id, (entry) => {
-      if (input.decision === KEEP_ORIGINAL && entry.snapshot) {
+      if (input.decision === KEEP_ORIGINAL) {
         entry.preset_hash = snapshot?.hash ?? KEEP_ORIGINAL_HASH;
       } else {
         entry.snapshot = snapshot;
@@ -1121,7 +1124,8 @@ export function sessionSnapshot(sessionId, contextOptions = {}) {
   return {
     preset: session.preset,
     session: session.id,
-    ...(session.snapshot ? { snapshot: session.snapshot, preset_hash: session.preset_hash } : {}),
+    snapshot: session.snapshot,
+    preset_hash: session.preset_hash,
   };
 }
 

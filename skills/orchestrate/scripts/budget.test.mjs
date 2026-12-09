@@ -649,22 +649,38 @@ test("resume: changed registry bytes ASK instead of switching budgets", async ()
   assert.deepEqual(checked.result.candidates, ["keep-original", "start-new"]);
 });
 
-test("resume: a legacy session asks once and stores the selected snapshot", async () => {
+test("resume: a session without a resolved snapshot errors and leaves its file unchanged", async () => {
   const env = fresh();
   const session = await startSession();
   const path = join(env.stateDir, "sessions", `${session}.json`);
-  const legacy = JSON.parse(readFileSync(path, "utf8"));
-  delete legacy.snapshot;
-  delete legacy.preset_hash;
-  writeFileSync(path, JSON.stringify(legacy), "utf8");
+  const corrupted = JSON.parse(readFileSync(path, "utf8"));
+  delete corrupted.snapshot;
+  delete corrupted.preset_hash;
+  const before = JSON.stringify(corrupted);
+  writeFileSync(path, before, "utf8");
 
-  assert.equal((await run(["status", "--session", session])).exit, 2);
-  const answered = await run(["cmd", "--session", session, "!resume keep-original"]);
-  assert.equal(answered.exit, 0, answered.error);
-  const stored = JSON.parse(readFileSync(path, "utf8"));
-  assert.equal(stored.snapshot.preset, "default");
-  assert.equal(stored.preset_hash, stored.snapshot.hash);
-  assert.equal((await run(["status", "--session", session])).exit, 0);
+  const checked = await run(["status", "--session", session]);
+  assert.equal(checked.exit, 1);
+  assert.match(checked.error, /file has no resolved snapshot and is unsupported; start a new session/);
+  assert.equal(readFileSync(path, "utf8"), before);
+});
+
+test("resume: decisions reject a session without a resolved snapshot without changing its file", async () => {
+  const env = fresh();
+  const session = await startSession();
+  const path = join(env.stateDir, "sessions", `${session}.json`);
+  const corrupted = JSON.parse(readFileSync(path, "utf8"));
+  delete corrupted.snapshot;
+  delete corrupted.preset_hash;
+  const before = JSON.stringify(corrupted);
+  writeFileSync(path, before, "utf8");
+
+  for (const decision of ["keep-original", "start-new"]) {
+    const resumed = await run(["cmd", "--session", session, `!resume ${decision}`]);
+    assert.equal(resumed.exit, 1);
+    assert.match(resumed.error, /file has no resolved snapshot and is unsupported; start a new session/);
+    assert.equal(readFileSync(path, "utf8"), before);
+  }
 });
 
 test("resume: keep-original retains stored routes and settings after bytes change", async () => {

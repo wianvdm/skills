@@ -25,7 +25,7 @@ $sha = [Security.Cryptography.SHA256]::Create()
 try { [BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-', '').Substring(0, 12).ToLower() } finally { $sha.Dispose() }
 ```
 
-On delta or resume, a different hash means the base or preset changed since the report was written: ask whether to keep the original reading or start fresh. Never switch silently. The hash algorithm change needs no `state_schema` bump: an older preset-run report mismatches once and gets the same keep-or-fresh ask.
+On delta or resume, a different hash means the base or preset changed since the report was written: ask whether to keep the original reading or start fresh. Never switch silently.
 
 ## Schema
 
@@ -43,10 +43,8 @@ Twelve known headings, in this order. The base requires each one; a preset may o
 | `## First-step conventions` | Ordered rules for the brief's "What happens first", each keyed to a flag or kind of change |
 | `## Convention criteria` | Criteria drafted even when the sources never mention them, each naming its rule |
 | `## Glossary` | Where local vocabulary lives, or terms inline |
-| `## Settings` | Overrides of `SKILL.md` Settings, plus optional `legacy_location` |
+| `## Settings` | Overrides of `SKILL.md` Settings |
 | `## Gotchas` | Environment traps and maintenance triggers |
-
-`legacy_location` is a report directory pattern containing `<id>`. When that directory exists for the ticket, the run keeps using it, because other documents link there; new ids use the default location (`references/report.md` Artifacts).
 
 A base missing a heading or carrying headings out of order fails resolution. A preset with an unknown heading or headings out of order fails resolution. A section present in the preset replaces that base section; an omitted section falls back to the base, so the merged result carries all twelve. Tracker resolution applies to the merged Tracker; it must name a tracker with a `references/trackers/<name>.md`.
 
@@ -66,6 +64,6 @@ A base missing a heading or carrying headings out of order fails resolution. A p
 ## Maintain core when
 
 - A tracker's CLI or API surface changes (resources move, the api-version string stops parsing).
-- The report or state schema changes: bump `state_schema` and add a migration to `references/state.md`.
+- The report or state schema changes: bump `state_schema`.
 - A new attachment format shows up that `references/attachments.md` has no reader for.
 - A preset needs a heading the schema lacks: change the schema here and every preset together.

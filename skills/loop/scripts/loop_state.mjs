@@ -67,11 +67,11 @@ function validateScope(scope) {
 }
 
 function stateFile(root, scope) {
-  return path.join(root, ".artifacts", "loop", scope, "state.json");
+  return path.join(root, ".artifacts", scope, "loop", "state.json");
 }
 
 function requireIgnored(root, scope) {
-  const probe = `.artifacts/loop/${scope}/probe`;
+  const probe = `.artifacts/${scope}/loop/probe`;
   const result = spawnSync("git", ["check-ignore", "-q", probe], { cwd: root });
   if (result.error) fail(`Cannot run git check-ignore: ${result.error.message}`);
   if (result.status === 1) fail(`${probe} is not Git-ignored`);
@@ -99,9 +99,9 @@ function loadState(root, scope) {
 }
 
 function listStates(root) {
-  const loopRoot = path.join(root, ".artifacts", "loop");
-  if (!fs.existsSync(loopRoot)) return [];
-  return fs.readdirSync(loopRoot, { withFileTypes: true })
+  const artifactsRoot = path.join(root, ".artifacts");
+  if (!fs.existsSync(artifactsRoot)) return [];
+  return fs.readdirSync(artifactsRoot, { withFileTypes: true })
     .filter((entry) => entry.isDirectory() && fs.existsSync(stateFile(root, entry.name)))
     .map((entry) => {
       try {
@@ -354,10 +354,13 @@ function cycleDriftDetails(state, presetPath, keepCycle) {
   const storedPreset = state.preset || {};
   const storedHash = storedPreset.sha256 ?? null;
   const storedVersion = storedPreset.skill_version ?? null;
-  const currentVersion = storedVersion !== null || keepCycle ? currentSkillVersion() : null;
+  if (storedVersion === null) {
+    fail("Cannot resume corrupt or unsupported state: preset.skill_version is missing");
+  }
+  const currentVersion = currentSkillVersion();
   const currentPreset = presetPath === undefined
     ? null
-    : createPreset(presetPath, currentVersion ?? currentSkillVersion());
+    : createPreset(presetPath, currentVersion);
   if (!keepCycle && storedHash !== null && currentPreset === null) {
     fail(`Named preset ${storedPreset.path || storedPreset.name} requires --preset <path> or --keep-cycle`);
   }
@@ -365,7 +368,7 @@ function cycleDriftDetails(state, presetPath, keepCycle) {
   if (!keepCycle && currentHash !== storedHash) {
     fail(`Preset hash drift: stored ${storedHash}, current ${currentHash}`);
   }
-  if (!keepCycle && storedVersion !== null && currentVersion !== storedVersion) {
+  if (!keepCycle && currentVersion !== storedVersion) {
     fail(`Skill version drift: stored ${storedVersion}, current ${currentVersion}`);
   }
   if (!keepCycle) return {};

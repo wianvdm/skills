@@ -5,7 +5,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { isAbsolute } from "node:path";
 
 import { executeCommand } from "../budget.mjs";
-import { sessionSettings } from "../core/commands.mjs";
+import { assertSessionResolved, sessionSettings } from "../core/commands.mjs";
 import { classifyHeartbeat, deleteHeartbeat, heartbeatIntervalMs, nextBindStartedAt, readHeartbeat, writeHeartbeat } from "../core/heartbeat.mjs";
 import { deleteSession, listSessions, readSession, updateSession } from "../core/sessions.mjs";
 import { Ask, createContext, stateFilePath } from "../core/state.mjs";
@@ -631,6 +631,12 @@ export function createToolDispatcher({ getHarness, env = process.env, cwd = proc
       const context = createContext();
       const session = readSession(context, args.id);
       if (!session) return toolError(`ERROR: unknown session ${args.id}`);
+      // Reject before updating harness ownership so the unsupported file stays unchanged.
+      try {
+        assertSessionResolved(session);
+      } catch (error) {
+        return toolError(`ERROR: ${error.message}`);
+      }
       const warnings = [...context.warnings];
       const harness = getHarness();
       updateSession(context, session.id, (current) => {

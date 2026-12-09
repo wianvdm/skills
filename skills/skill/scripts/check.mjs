@@ -10,7 +10,7 @@ const REFERENCE_PREFIX_PATTERN = new RegExp(`^(?:\\./)?${REFERENCE_ROOTS}/`);
 const EXTERNAL_PATH_PATTERN = /(~\/\.claude|\.claude[\\/]skills|(?<![A-Za-z0-9+.-])[A-Za-z]:[\\/]|\/Users\/|\/home\/|\/tmp\/)/;
 const SKILL_FIRST_ARTIFACT_PATTERN = /(?:~\/)?\.artifacts\/<skill>\/<scope>\//;
 const NAME_PATTERN = /^[a-z0-9-]{1,64}$/;
-const FRONTMATTER_FIELDS = new Set(["name", "description", "argument-hint", "metadata"]);
+const FRONTMATTER_FIELDS = new Set(["name", "description", "argument-hint", "metadata", "hooks"]);
 const DESCRIPTION_WORD_WARNING = 40;
 const SKILL_LINE_WARNING = 160;
 const REFERENCE_LINE_WARNING = 250;
@@ -97,6 +97,14 @@ function parseFrontmatterLine(line, metadata, seen) {
     return false;
   }
   seen.add(field);
+  if (field === "hooks") {
+    if (rawValue.trim()) {
+      metadata.errors.push("SKILL.md: hooks frontmatter block requires an empty inline value");
+      return false;
+    }
+    metadata.warnings.push("SKILL.md: hooks frontmatter block is harness-specific; not validated");
+    return "hooks";
+  }
   if (field === "metadata") {
     if (rawValue.trim()) {
       metadata.errors.push("SKILL.md: unsupported mapping shape in frontmatter; metadata must contain indented single-line scalar entries");
@@ -120,8 +128,11 @@ function frontmatter(text) {
   const seen = metadata.seen;
   let blockScalar = false;
   let metadataBlock = false;
+  let hooksBlock = false;
   let metadataEntries = 0;
   for (const line of lines.slice(1, end)) {
+    if (hooksBlock && (!line.trim() || /^ {2}/.test(line))) continue;
+    hooksBlock = false;
     if (blockScalar && (!line.trim() || /^\s/.test(line))) continue;
     if (metadataBlock && (!line.trim() || line.trimStart().startsWith("#"))) continue;
     if (metadataBlock && /^\s/.test(line)) {
@@ -135,6 +146,7 @@ function frontmatter(text) {
     metadataBlock = false;
     const mode = parseFrontmatterLine(line, metadata, seen);
     metadataBlock = mode === "metadata";
+    hooksBlock = mode === "hooks";
     blockScalar = mode === true;
   }
   if (metadataBlock && metadataEntries === 0) {

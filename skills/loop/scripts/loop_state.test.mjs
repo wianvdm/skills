@@ -63,10 +63,18 @@ function result(root, name, summary, extra = {}) {
   return writeJson(root, name, { summary, ...extra });
 }
 
+test("init stores state under the scope's loop directory", (t) => {
+  const root = createRepository(t);
+  initialize(root);
+
+  const statePath = path.join(root, ".artifacts", "ticket-123", "loop", "state.json");
+  assert.equal(fs.existsSync(statePath), true);
+});
+
 test("an unsupported state version is refused without rewriting state", (t) => {
   const root = createRepository(t);
   initialize(root);
-  const filePath = path.join(root, ".artifacts", "loop", "ticket-123", "state.json");
+  const filePath = path.join(root, ".artifacts", "ticket-123", "loop", "state.json");
   const state = JSON.parse(fs.readFileSync(filePath, "utf8"));
   state.version = 99;
   fs.writeFileSync(filePath, `${JSON.stringify(state, null, 2)}\n`, "utf8");
@@ -127,7 +135,7 @@ test("a corrupt sibling is listed but excluded from scope-less transitions", (t)
   const root = createRepository(t);
   initialize(root);
   runJson(root, ["stop", "ticket-123"]);
-  const brokenDirectory = path.join(root, ".artifacts", "loop", "broken");
+  const brokenDirectory = path.join(root, ".artifacts", "broken", "loop");
   fs.mkdirSync(brokenDirectory, { recursive: true });
   fs.writeFileSync(path.join(brokenDirectory, "state.json"), "{", "utf8");
 
@@ -154,14 +162,14 @@ test("init --preset stores the preset hash and base runs store versioned base me
     name: "delivery",
     path: presetPath,
     sha256: createHash("sha256").update(presetSource).digest("hex"),
-    skill_version: "v1.0.0",
+    skill_version: "v1.1.0",
   });
   const base = initialize(root, { scope: "base" });
   assert.deepEqual(base.preset, {
     name: "base",
     path: null,
     sha256: null,
-    skill_version: "v1.0.0",
+    skill_version: "v1.1.0",
   });
   const invalidPath = writeJson(root, "invalid.json", runConfig({ scope: "invalid", preset: null }));
   const invalid = runFailure(root, ["init", invalidPath]);
@@ -197,25 +205,28 @@ test("resume refuses preset and skill drift unless the stored cycle is kept", (t
 
   runJson(root, ["stop", "ticket-123"]);
   fs.writeFileSync(presetPath, originalSource, "utf8");
-  const filePath = path.join(root, ".artifacts", "loop", "ticket-123", "state.json");
+  const filePath = path.join(root, ".artifacts", "ticket-123", "loop", "state.json");
   const oldState = JSON.parse(fs.readFileSync(filePath, "utf8"));
   oldState.preset.skill_version = "v0.9.0";
   fs.writeFileSync(filePath, `${JSON.stringify(oldState, null, 2)}\n`, "utf8");
   const versionDrift = runFailure(root, ["resume", "ticket-123", "--preset", presetPath]);
   assert.equal(versionDrift.status, 1);
   assert.match(versionDrift.stderr, /v0\.9\.0/);
-  assert.match(versionDrift.stderr, /v1\.0\.0/);
+  assert.match(versionDrift.stderr, /v1\.1\.0/);
 
   const keptVersion = runJson(root, ["resume", "--preset", presetPath, "--keep-cycle", "ticket-123"]);
   assert.equal(keptVersion.history.at(-1).stored_skill_version, "v0.9.0");
-  assert.equal(keptVersion.history.at(-1).current_skill_version, "v1.0.0");
+  assert.equal(keptVersion.history.at(-1).current_skill_version, "v1.1.0");
 
   runJson(root, ["stop", "ticket-123"]);
-  const legacyState = JSON.parse(fs.readFileSync(filePath, "utf8"));
-  delete legacyState.preset.skill_version;
-  fs.writeFileSync(filePath, `${JSON.stringify(legacyState, null, 2)}\n`, "utf8");
-  const legacyResumed = runJson(root, ["resume", "ticket-123", "--preset", presetPath]);
-  assert.equal(legacyResumed.status, "running");
+  const stateWithoutVersion = JSON.parse(fs.readFileSync(filePath, "utf8"));
+  delete stateWithoutVersion.preset.skill_version;
+  fs.writeFileSync(filePath, `${JSON.stringify(stateWithoutVersion, null, 2)}\n`, "utf8");
+  const before = fs.readFileSync(filePath, "utf8");
+  const missingVersion = runFailure(root, ["resume", "ticket-123", "--preset", presetPath]);
+  assert.equal(missingVersion.status, 1);
+  assert.match(missingVersion.stderr, /preset\.skill_version is missing/);
+  assert.equal(fs.readFileSync(filePath, "utf8"), before);
 });
 
 test("stdin is accepted for init, results, suspension, and finish", (t) => {
@@ -257,11 +268,11 @@ test("record bundles start and completion with complete-step validation", (t) =>
   assert.equal(first.step_index, 1);
   assert.equal(first.step_status, "pending");
   const missingProgress = result(root, "record-invalid.json", "No progress field");
-  const beforeInvalid = fs.readFileSync(path.join(root, ".artifacts", "loop", "ticket-123", "state.json"), "utf8");
+  const beforeInvalid = fs.readFileSync(path.join(root, ".artifacts", "ticket-123", "loop", "state.json"), "utf8");
   const invalid = runFailure(root, ["record", "ticket-123", missingProgress]);
   assert.equal(invalid.status, 1);
   assert.match(invalid.stderr, /boolean progress/);
-  assert.equal(fs.readFileSync(path.join(root, ".artifacts", "loop", "ticket-123", "state.json"), "utf8"), beforeInvalid);
+  assert.equal(fs.readFileSync(path.join(root, ".artifacts", "ticket-123", "loop", "state.json"), "utf8"), beforeInvalid);
 
   runJson(root, ["start", "ticket-123"]);
   const running = runFailure(root, ["record", "ticket-123", missingProgress]);
@@ -422,7 +433,7 @@ test("completion requires a finished cycle", (t) => {
 test("status ignores scope folders that have no state file", (t) => {
   const root = createRepository(t);
   initialize(root);
-  fs.mkdirSync(path.join(root, ".artifacts", "loop", "incomplete"), { recursive: true });
+  fs.mkdirSync(path.join(root, ".artifacts", "incomplete", "loop"), { recursive: true });
   const states = runJson(root, ["status"]);
   assert.equal(states.length, 1);
   assert.equal(states[0].scope, "ticket-123");
@@ -446,5 +457,5 @@ test("initialization refuses an unignored artifact path", (t) => {
   });
   assert.equal(result.status, 1);
   assert.match(result.stderr, /not Git-ignored/);
-  assert.equal(fs.existsSync(path.join(root, ".artifacts", "loop", "ticket-123", "state.json")), false);
+  assert.equal(fs.existsSync(path.join(root, ".artifacts", "ticket-123", "loop", "state.json")), false);
 });

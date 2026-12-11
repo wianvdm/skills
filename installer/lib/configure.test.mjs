@@ -61,3 +61,13 @@ test("configure refuses unmanaged skills and unsafe preset names", (t) => {
   assert.equal(invalid.exit, 2);
   assert.match(invalid.error, /Invalid preset name/);
 });
+
+for (const [label, bytes] of [["CRLF", Buffer.from("line one\r\nline two\r\n")], ["LF", Buffer.from("line one\nline two\n")]]) {
+  test(`configure copies a ${label} example byte for byte`, (t) => {
+    const { box, source, record } = fixture(t);
+    fs.writeFileSync(path.join(box.repo, "skills", "alpha", "assets", "preset.example.md"), bytes);
+    const created = configureSkill({ source, record, target: box.target, name: "alpha" });
+    assert.equal(created.exit, 0);
+    assert.ok(fs.readFileSync(path.join(box.target, "alpha", "presets", "default.md")).equals(bytes));
+  });
+}

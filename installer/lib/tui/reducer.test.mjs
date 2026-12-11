@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { KEY } from "./keys.mjs";
-import { initialState, reduce } from "./reducer.mjs";
+import { helpOpen, initialState, reduce } from "./reducer.mjs";
 
 const options = [
   { value: "a", label: "Alpha" },
@@ -31,6 +31,22 @@ test("enter on a disabled select row explains why it is disabled", () => {
   const next = reduce(initialState(screen), KEY.ENTER);
   assert.equal(next.outcome, null);
   assert.equal(next.error, "! Restore needs a saved copy.");
+});
+
+test("up and down skip disabled rows and stay put when none is left", () => {
+  const screen = select({
+    options: [
+      { value: "a", label: "Alpha" },
+      { value: "b", label: "Beta", disabled: true },
+      { value: "c", label: "Gamma" },
+      { value: "d", label: "Delta", disabled: true },
+    ],
+  });
+  const onGamma = reduce(initialState(screen), KEY.DOWN);
+  assert.equal(onGamma.cursor, 2);
+  assert.equal(reduce(onGamma, KEY.DOWN).cursor, 2);
+  assert.equal(reduce(onGamma, KEY.UP).cursor, 0);
+  assert.equal(reduce(reduce(onGamma, KEY.UP), KEY.UP).cursor, 0);
 });
 
 test("up and down clamp at both ends without mutating state", () => {
@@ -233,6 +249,15 @@ test("item 16 ? opens the help notice and any key returns to the same screen", (
     assert.deepEqual(reduce(state, key), before);
   }
   assert.deepEqual(before.checked, ["b"]);
+});
+
+test("RV7 R6 helpOpen is true only while the help screen shows", () => {
+  const screen = select();
+  const state = initialState(screen);
+  assert.equal(helpOpen(state), false);
+  const help = reduce(state, KEY.HELP);
+  assert.equal(helpOpen(help), true);
+  assert.equal(helpOpen(reduce(help, KEY.ENTER)), false);
 });
 
 test("item 16 help scrolls with the arrows and Ctrl-C still interrupts", () => {

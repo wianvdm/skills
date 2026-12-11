@@ -68,8 +68,8 @@ function numberedPrompt(question, options, hint) {
   return `${question.replace(/[.:]$/, "")} (${hint}):\n${lines.join("\n")}\n> `;
 }
 
-function choiceAllowed(count) {
-  return `enter a number from 1 to ${count}`;
+function choiceHint(count) {
+  return `a number from 1 to ${count}`;
 }
 
 function parseChoice(raw, count) {
@@ -149,8 +149,8 @@ export function createPrompter({
     const value = await readValidAnswer({
       readLine,
       stdout,
-      prompt: numberedPrompt(question, options, choiceAllowed(options.length)),
-      allowed: choiceAllowed(options.length),
+      prompt: numberedPrompt(question, options, choiceHint(options.length)),
+      allowed: `enter ${choiceHint(options.length)}`,
       parse: (raw) => parseChoice(raw, options.length),
     });
     return optionValue(options[value]);

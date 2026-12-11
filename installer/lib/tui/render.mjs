@@ -11,7 +11,7 @@ const SELECT_PREFIX_WIDTH = 2;
 const FOOTER_SEPARATOR = " · ";
 const FOOTER_KEEP_VERBS = new Set(["esc", "?", "q"]);
 export const HELP_HINT = " · ? help";
-const CHECKBOX_MARK = { start: 2, end: 5, tone: "ok" };
+const CHECKBOX_MARKS = [{ start: 2, end: 5, tone: "ok" }];
 
 function characterWidth(character) {
   const point = character.codePointAt(0);
@@ -97,7 +97,7 @@ function wrapText(text, width) {
 
 function contentLine(line) {
   if (typeof line === "string") return { text: line, tone: null };
-  return { text: line.text, tone: line.tone ?? null, command: line.command === true, wrap: line.wrap === true };
+  return { text: line.text, tone: line.tone ?? null, marks: line.marks, command: line.command === true, wrap: line.wrap === true };
 }
 
 function elideMiddle(text, width) {
@@ -181,8 +181,8 @@ function tableOptionLine({ screen, state, index, row }) {
   const checkbox = screen.kind === "checkbox";
   const checked = checkbox && state.checked.includes(option.value);
   const box = checkbox ? ` [${checked ? "x" : " "}]` : "";
-  const mark = checked && !focused && !option.disabled ? CHECKBOX_MARK : null;
-  return { text: `${marker}${box} ${row}`.trimEnd(), tone: optionTone(option, focused), mark };
+  const marks = checked && !focused && !option.disabled ? CHECKBOX_MARKS : undefined;
+  return { text: `${marker}${box} ${row}`.trimEnd(), tone: optionTone(option, focused), marks };
 }
 
 function optionLine({ screen, state, index, table }) {
@@ -224,17 +224,18 @@ function selectedCountLine(state, width) {
   const total = screen.options.filter((option) => !option.disabled).length;
   const count = `${state.checked.length} of ${total} selected`;
   const gap = Math.max(2, width - visibleWidth(screen.prompt) - visibleWidth(count));
-  return `${screen.prompt}${" ".repeat(gap)}${count}`;
+  const start = screen.prompt.length + gap;
+  return { text: `${screen.prompt}${" ".repeat(gap)}${count}`, tone: null, marks: [{ start, end: start + count.length, tone: "bold" }] };
 }
 
-function promptText(state, columns) {
-  if (state.screen.kind !== "checkbox") return state.screen.prompt;
+function promptLine(state, columns) {
+  if (state.screen.kind !== "checkbox") return { text: state.screen.prompt, tone: null };
   return selectedCountLine(state, columns - 1);
 }
 
 function titleLines(state, columns) {
   const title = [{ text: state.screen.title, tone: "bold" }];
-  if (state.screen.prompt !== undefined) title.push({ text: promptText(state, columns), tone: null });
+  if (state.screen.prompt !== undefined) title.push(promptLine(state, columns));
   return title;
 }
 
@@ -332,13 +333,15 @@ function tonedText(text, tone, palette) {
 
 function styledLine(line, columns, palette) {
   const text = line.noTruncate ? line.text : fitLine(line.text, columns);
-  if (!line.mark) return tonedText(text, line.tone, palette);
-  const { start, end, tone } = line.mark;
-  return [
-    tonedText(text.slice(0, start), line.tone, palette),
-    tonedText(text.slice(start, end), tone, palette),
-    tonedText(text.slice(end), line.tone, palette),
-  ].join("");
+  if (!line.marks) return tonedText(text, line.tone, palette);
+  const parts = [];
+  let position = 0;
+  for (const { start, end, tone } of line.marks) {
+    parts.push(tonedText(text.slice(position, start), line.tone, palette), tonedText(text.slice(start, end), tone, palette));
+    position = end;
+  }
+  parts.push(tonedText(text.slice(position), line.tone, palette));
+  return parts.join("");
 }
 
 export function stripAnsi(text) {

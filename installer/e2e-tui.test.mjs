@@ -658,7 +658,6 @@ test("MUST 2 Restore is disabled without saved copies and Remove cannot select u
   actions.push(
     { text: "Choose a command.", key: ENTER },
     { text: "not installed by this tool", key: DOWN },
-    { text: "not installed by this tool", key: " " },
     { text: "not installed by this tool", key: ENTER },
     { text: "! Select at least one skill.", key: "q" },
   );
@@ -781,6 +780,46 @@ test("item 10 q at the first menu still exits 130", async (t) => {
   const result = await drive(run, [], [{ text: "Choose a command.", key: "q" }]);
   assert.equal(result.exit, INTERRUPTED_EXIT, result.stderr);
   assertRestored(result);
+});
+
+test("RV6 R5 Check stays enabled with nothing installed and still compares versions", async (t) => {
+  const { box, run } = await fixture(t);
+  const result = await drive(run, ["--source", box.repo], [
+    { text: "Choose a command.", key: DOWN },
+    { text: "Choose a command.", key: ENTER },
+    { text: "Everything is up to date.", key: "q" },
+  ]);
+  assert.equal(result.exit, 0, result.stderr);
+  assert.match(stripAnsi(result.output), /Update {5}nothing installed/);
+  assert.doesNotMatch(stripAnsi(result.output), /Check {6}nothing installed/);
+  assertRestored(result);
+});
+
+test("RV6 R4 a damaged install record is named on the menu instead of nothing installed", async (t) => {
+  const { box, run } = await fixture(t);
+  write(box.target, ".skills-install.json", "{broken");
+  const result = await drive(run, [], [{ text: "Choose a command.", key: "q" }]);
+  assert.equal(result.exit, INTERRUPTED_EXIT, result.stderr);
+  const menu = stripAnsi(result.output);
+  assert.match(menu, /Install record unreadable: /);
+  assert.match(menu, /Update {5}record unreadable/);
+  assert.doesNotMatch(menu, /nothing installed|0 installed/);
+});
+
+test("RV8 R2 Back from a command keeps the earlier error for the final exit", async (t) => {
+  const { box, run } = await fixture(t);
+  write(box.target, ".skills-install.json", "{broken");
+  const result = await drive(run, [], [
+    { text: "Choose a command.", key: ENTER },
+    { text: "Cannot continue", effect: () => fs.rmSync(path.join(box.target, ".skills-install.json")), key: ENTER },
+    { text: "Choose a command.", key: DOWN },
+    { text: "Choose a command.", key: DOWN },
+    { text: "Choose a command.", key: ENTER },
+    { text: "Install · step 1 of 4 · Skills", key: ESC },
+    { text: "Choose a command.", key: "q" },
+  ]);
+  assert.equal(result.exit, 3, result.combined);
+  assert.match(result.stderr, /^Error: .+\n$/);
 });
 
 test("item 10 Check returns to the menu and the exit code is the last command's", async (t) => {
@@ -909,6 +948,7 @@ test("a narrow terminal uses the numbered prompter without raw mode", async (t) 
 for (const [label, args, env] of [
   ["--no-tui", ["--no-tui", "install"], undefined],
   ["SKILLS_NO_TUI=1", ["install"], { SKILLS_NO_TUI: "1" }],
+  ["SKILLS_NO_TUI=true", ["install"], { SKILLS_NO_TUI: "true" }],
 ]) {
   test(`item 15 ${label} selects the numbered prompter on a capable terminal`, async (t) => {
     const { box, run } = await fixture(t);

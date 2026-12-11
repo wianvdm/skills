@@ -21,9 +21,10 @@ export const COMMAND_OPTIONS = [
 ];
 const SHORT_SHA_LENGTH = 7;
 const FULL_SHA_PATTERN = /^[0-9a-f]{40,64}$/;
-const NEEDS_INSTALLED = ["check", "update", "remove", "configure"];
+const NEEDS_INSTALLED = ["update", "remove", "configure"];
 const NO_SAVED_COPIES = { short: "no saved copies", reason: "Restore needs a saved copy." };
 const NOTHING_INSTALLED = { short: "nothing installed", reason: "Install a skill first." };
+const STATE_SEPARATOR = " · ";
 const SKILL_COLUMNS = [
   { key: "name", label: SKILL_LABEL },
   { key: "version", label: "Version", optional: true },
@@ -62,11 +63,25 @@ export class TuiInterruptError extends Error {
   }
 }
 
-function commandStateLine(counts) {
+function recordUnreadable(problem) {
+  return { short: "record unreadable", reason: `The install record cannot be read: ${problem}.` };
+}
+
+function commandStateLine({ counts, recordProblem }) {
+  if (recordProblem) return { text: `Install record unreadable: ${recordProblem}`, tone: "warn" };
   if (!counts) return null;
-  const parts = [`${counts.available} available`, `${counts.installed} installed`];
-  if (counts.untracked > 0) parts.push(`${counts.untracked} on disk, not tracked`);
-  return parts.join(" · ");
+  const parts = [
+    { text: `${counts.available} available` },
+    { text: `${counts.installed} installed`, tone: "ok" },
+  ];
+  if (counts.untracked > 0) parts.push({ text: `${counts.untracked} on disk, not tracked`, tone: "dim" });
+  let position = 0;
+  const marks = [];
+  for (const { text, tone } of parts) {
+    if (tone) marks.push({ start: position, end: position + text.length, tone });
+    position += text.length + STATE_SEPARATOR.length;
+  }
+  return { text: parts.map(({ text }) => text).join(STATE_SEPARATOR), marks };
 }
 
 function sourceLabel({ source, sourceDirty }) {
@@ -401,12 +416,12 @@ export function createTuiPrompter({ stdin, stdout, env, signal, onInterrupt }) {
     const options = COMMAND_OPTIONS
       .filter((option) => !env.SKILLS_SANDBOX_ROOT || option.value !== "sandbox")
       .map(commandOption);
-    const stateLine = commandStateLine(context.counts);
+    const stateLine = commandStateLine(context);
     return request({
       kind: "select",
       title: "Command",
       prompt: "Choose a command.",
-      lines: stateLine ? [{ text: stateLine, tone: "dim" }] : undefined,
+      lines: stateLine ? [stateLine] : undefined,
       columns: COMMAND_COLUMNS,
       header: false,
       options,
@@ -417,7 +432,9 @@ export function createTuiPrompter({ stdin, stdout, env, signal, onInterrupt }) {
 
   function commandUnavailable(command) {
     if (command === "restore" && context.hasSnapshots === false) return NO_SAVED_COPIES;
-    if (NEEDS_INSTALLED.includes(command) && context.counts?.installed === 0) return NOTHING_INSTALLED;
+    if (!NEEDS_INSTALLED.includes(command)) return null;
+    if (context.recordProblem) return recordUnreadable(context.recordProblem);
+    if (context.counts?.installed === 0) return NOTHING_INSTALLED;
     return null;
   }
 

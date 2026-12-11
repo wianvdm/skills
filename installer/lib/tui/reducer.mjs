@@ -55,11 +55,18 @@ function scrollLineCount(state) {
   return screen.scrollLineCount ?? screen.lines.length;
 }
 
+function nextEnabledCursor(options, from, delta) {
+  for (let index = from + delta; index >= 0 && index < options.length; index += delta) {
+    if (!options[index].disabled) return index;
+  }
+  return from;
+}
+
 function move(state, delta) {
   const options = hasOptions(state.screen);
   if (!options && !SCROLL_SCREENS.has(state.screen.kind)) return state;
-  const count = options ? state.screen.options.length : scrollLineCount(state);
-  const last = Math.max(0, count - 1);
+  if (options) return { ...state, cursor: nextEnabledCursor(state.screen.options, state.cursor, delta), error: null };
+  const last = Math.max(0, scrollLineCount(state) - 1);
   const cursor = Math.min(last, Math.max(0, state.cursor + delta));
   return { ...state, cursor, error: null };
 }
@@ -123,6 +130,10 @@ function submit(state) {
   return state;
 }
 
+export function helpOpen(state) {
+  return Boolean(state.previous);
+}
+
 function reduceHelp(state, key) {
   if (key === KEY.UP) return move(state, -1);
   if (key === KEY.DOWN) return move(state, 1);
@@ -148,7 +159,7 @@ export function initialState(screen) {
 export function reduce(state, key) {
   if (state.outcome) return state;
   if (key === KEY.INTERRUPT) return outcome(state, { type: "interrupt" });
-  if (state.previous) return reduceHelp(state, key);
+  if (helpOpen(state)) return reduceHelp(state, key);
   if (key === KEY.HELP) return { ...initialState(HELP_SCREEN), previous: state };
   if (key === KEY.QUIT) return outcome(state, { type: "quit" });
   if (key === KEY.BACK) {

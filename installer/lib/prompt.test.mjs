@@ -182,7 +182,7 @@ test("the third invalid answer throws InvalidAnswerError with exit 2", async (t)
   });
   assert.deepEqual(pending, []);
   assert.equal(output().match(/Invalid answer/g)?.length, MAX_ATTEMPTS);
-  assert.equal(output().match(/Choose a command \(enter a number from 1 to 8\):/g)?.length, MAX_ATTEMPTS);
+  assert.equal(output().match(/Choose a command \(a number from 1 to 8\):/g)?.length, MAX_ATTEMPTS);
 });
 
 test("no prompt method silently returns a default on empty input", async (t) => {
@@ -280,9 +280,9 @@ test("sandbox setup commands print the environment lines to set first", async (t
 });
 
 for (const [kind, ask, expected] of [
-  ["choose", (prompter) => prompter.choose("Pick one.", ["one", "two", "three"]), "Pick one (enter a number from 1 to 3):\n"],
+  ["choose", (prompter) => prompter.choose("Pick one.", ["one", "two", "three"]), "Pick one (a number from 1 to 3):\n"],
   ["confirm", (prompter) => prompter.confirm("Continue?"), "Continue? (enter 1, 2, y, yes, n, or no):\n"],
-  ["selectCommand", (prompter) => prompter.selectCommand(), "Choose a command (enter a number from 1 to 8):\n"],
+  ["selectCommand", (prompter) => prompter.selectCommand(), "Choose a command (a number from 1 to 8):\n"],
   [
     "selectSkills",
     (prompter) => prompter.selectSkills(["alpha", "beta"]),

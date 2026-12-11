@@ -831,16 +831,42 @@ test("item 14 inapplicable commands are disabled with a reason and enter explain
   const command = prompter.selectCommand();
   await delay(SETTLE_MS);
   const frame = latestFrame(text);
+  assert.match(frame, /Check {6}Look for newer versions/);
   assert.match(frame, /Update {5}nothing installed/);
   assert.match(frame, /Restore {4}no saved copies/);
   assert.match(frame, /Install {4}Add skills to this folder/);
   await press(stdin, "\x1b[B");
+  assert.match(latestFrame(text), /> Check/);
   await press(stdin, "\x1b[B");
-  await press(stdin, "\r");
-  assert.match(latestFrame(text), /! Install a skill first\./);
-  await press(stdin, "\x1b[B");
+  assert.match(latestFrame(text), /> Install/);
   await press(stdin, "\r");
   assert.equal(await command, "install");
+});
+
+test("RV6 R10 the menu state line colours installed green and untracked dim", async (t) => {
+  const { stdin, prompter, text } = fixture(t, { NO_COLOR: "", FORCE_COLOR: "1" });
+  prompter.setContext({ counts: { available: 12, installed: 1, untracked: 2 }, hasSnapshots: true });
+  const command = prompter.selectCommand();
+  await delay(SETTLE_MS);
+  assert.ok(latestFrame(text).includes("12 available · \x1b[32m1 installed\x1b[39m · \x1b[2m2 on disk, not tracked\x1b[22m"));
+  await press(stdin, "\r");
+  await command;
+});
+
+test("item 14 a damaged install record is named instead of reading as nothing installed", async (t) => {
+  const { stdin, prompter, text } = fixture(t);
+  prompter.setContext({ recordProblem: "record shape is invalid", hasSnapshots: true });
+  const command = prompter.selectCommand();
+  await delay(SETTLE_MS);
+  const frame = latestFrame(text);
+  assert.match(frame, /Install record unreadable: record shape is invalid/);
+  assert.match(frame, /Update {5}record unreadable/);
+  assert.match(frame, /Remove {5}record unreadable/);
+  assert.match(frame, /Configure {2}record unreadable/);
+  assert.match(frame, /Check {6}Look for newer versions/);
+  assert.doesNotMatch(frame, /nothing installed|0 installed/);
+  await press(stdin, "\r");
+  assert.equal(await command, "status");
 });
 
 test("item 14 the menu opens on Status and omits the state line before counts are known", async (t) => {

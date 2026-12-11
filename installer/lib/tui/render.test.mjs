@@ -519,6 +519,20 @@ test("item 12 picker keeps selectable rows normal weight and marks checked boxes
   assert.match(lines.find((line) => line.includes("wian-skills-setup")), /^\x1b\[2m/);
 });
 
+test("RV6 R10 picker count is bold and marked spans colour only their text", () => {
+  const colored = createPalette(true);
+  const lines = frame(pickerScreen(), initialState(pickerScreen()), { columns: 80, rows: 16, palette: colored });
+  const prompt = lines.find((line) => line.includes("Which skills"));
+  assert.ok(prompt.endsWith(colored.bold("2 of 3 selected")), prompt);
+  assert.doesNotMatch(prompt.slice(0, prompt.indexOf("\x1b[1m")), /\x1b\[/);
+  const screen = {
+    kind: "select", title: "Command", prompt: "Choose.", options: [{ value: "a", label: "Alpha" }],
+    lines: [{ text: "a b c", marks: [{ start: 0, end: 1, tone: "ok" }, { start: 4, end: 5, tone: "dim" }] }],
+  };
+  const marked = frame(screen, initialState(screen), { palette: colored }).find((line) => stripAnsi(line) === "a b c");
+  assert.equal(marked, `${colored.ok("a")} b ${colored.dim("c")}`);
+});
+
 test("item 12 picker drops the version column before clipping a row at 60 columns", () => {
   const lines = frame(pickerScreen(), initialState(pickerScreen()), { columns: 60, rows: 16 });
   const rows = lines.filter((line) => /\[[x ]\]/.test(line));

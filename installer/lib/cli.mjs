@@ -35,6 +35,7 @@ import {
 const MINIMUM_NODE_MAJOR = 22;
 const SKILL_OPTION = "skills".slice(0, -1);
 const DEFAULT_INSTALLER_VERSION = "1.0.0";
+const NO_TUI_VALUES = ["1", "true"];
 const DECISION_ATTEMPTS_PER_SKILL = 5;
 const MILLISECONDS_PER_DAY = 24 * 60 * 60 * 1000;
 const INSTALLER_VERSION = readInstallerVersion();
@@ -1348,9 +1349,14 @@ function flushMenuError({ lastError, lastExit, exitCode, stderr }) {
 
 function menuState({ target, source }) {
   const recordRead = readRecord(target.skillsDir);
+  const hasSnapshots = listSnapshots(target.stateDir).length > 0;
+  if (!["absent", "ok"].includes(recordRead.status)) {
+    return { hasSnapshots, counts: null, recordProblem: recordRead.error ?? "record cannot be read" };
+  }
   const scan = scanTarget({ target: target.skillsDir, record: usableRecord(recordRead), source });
   return {
-    hasSnapshots: listSnapshots(target.stateDir).length > 0,
+    hasSnapshots,
+    recordProblem: null,
     counts: {
       available: scan.filter((skill) => skill.source).length,
       installed: scan.filter((skill) => skill.entry).length,
@@ -1441,7 +1447,7 @@ export async function main(argv = process.argv.slice(2), options = {}) {
       const prompterSettings = {
         ...prompterOptions, stdin, stdout, env, signal: controller.signal, onInterrupt: abort,
       };
-      const plainRequested = parsed.flags.noTui || env.SKILLS_NO_TUI === "1";
+      const plainRequested = parsed.flags.noTui || NO_TUI_VALUES.includes(env.SKILLS_NO_TUI);
       const useTui = !parsed.flags.json && !plainRequested && tuiSupported({ env, stdin, stdout });
       prompter = useTui ? createTuiPrompter(prompterSettings) : createPrompter(prompterSettings);
       if (prompter.isTui) reporter.deferOutput(prompter.deferOutput);
@@ -1467,7 +1473,6 @@ export async function main(argv = process.argv.slice(2), options = {}) {
         ? await chooseCommand({ flags: parsed.flags, env, cwd, prompter, source: menuSource, lastExit })
         : "status");
       if (command === QUIT) return finish(lastExit);
-      lastError = null;
       prompter?.setContext({ command });
       if (command === "sandbox") {
         prompter?.close();
@@ -1490,6 +1495,7 @@ export async function main(argv = process.argv.slice(2), options = {}) {
       } catch (error) {
         outcome = await menuReturnAfterError({ error, menuLoop, prompter, signal: controller.signal });
       }
+      if (outcome !== BACK) lastError = null;
       if (outcome instanceof MenuReturn) {
         lastExit = outcome.exit;
         lastError = outcome.errorMessage;

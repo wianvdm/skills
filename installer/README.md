@@ -48,7 +48,7 @@ skills sandbox [--json] --list
 skills sandbox [--json] --clean <id|all>
 ```
 
-With no command, a supported TTY opens the command menu: **Status, Check, Update, Install, Remove, Restore, Configure, Sandbox**. The menu opens with a state line (`12 available · 1 installed · 2 on disk, not tracked`) and a description beside each command. Commands with nothing to act on are disabled with a reason, and focus starts on Status. The state comes from a local scan, never the network. After a menu-chosen Status, Check or recoverable error the TUI offers `enter back to menu · q quit` (see Interactive UI). The numbered fallback shows status before its menu. A non-TTY run performs `status`.
+With no command, a supported TTY opens the command menu: **Status, Check, Update, Install, Remove, Restore, Configure, Sandbox**. The menu opens with a state line (`12 available · 1 installed · 2 on disk, not tracked`) and a description beside each command. Update, Remove and Configure are disabled with a reason when nothing is installed, and Restore when there are no saved copies; Check stays enabled because it also compares installer versions. An unreadable install record replaces the counts with `Install record unreadable: <reason>`. Up and down skip disabled rows, and focus starts on Status. The state comes from a local scan, never the network. After a menu-chosen Status, Check or recoverable error the TUI offers `enter back to menu · q quit` (see Interactive UI). The numbered fallback shows status before its menu. A non-TTY run performs `status`.
 
 - `status`: show installed and source versions, edits, holds, pending setup and snapshots. It never contacts the remote.
 - `check`: compare installed skills, or `--skill` selections, with the remote. It writes only the remote cache. Exit 0 means no skill changes, including installer-only changes; 1 means skill updates are available, and 3 means the remote is unreachable.
@@ -73,7 +73,7 @@ Every write command presents a plan first. Without `--apply`, exit 0 means no wo
 
 When the remote installer version differs, `check` and `update` print `Installer <local> -> <remote> available` and the npx or `git pull` upgrade path. JSON includes `installer: { local, remote, changed }`. The installer never updates itself.
 
-Install also accepts `--adopt snapshot|leave`, `--clean-extras`, `--allow-downgrade`, `--allow-major`, `--even-if-busy`, `--convert-links` and `--repair`. Write commands accept `--break-lock`, `--set-aside-record`, `--allow-dirty-source` and `--plan-id <hex>` where applicable. Remove accepts `--leave-setup`; restore accepts the snapshot and pruning flags shown above. `-h` and `--help` print help from any argument position without resolving a target or creating a sandbox. `--version` needs no target. `--no-tui` (or `SKILLS_NO_TUI=1`) forces the numbered prompter.
+Install also accepts `--adopt snapshot|leave`, `--clean-extras`, `--allow-downgrade`, `--allow-major`, `--even-if-busy`, `--convert-links` and `--repair`. Write commands accept `--break-lock`, `--set-aside-record`, `--allow-dirty-source` and `--plan-id <hex>` where applicable. Remove accepts `--leave-setup`; restore accepts the snapshot and pruning flags shown above. `-h` and `--help` print help from any argument position without resolving a target or creating a sandbox. `--version` needs no target. `--no-tui` (or `SKILLS_NO_TUI=1` or `SKILLS_NO_TUI=true`) forces the numbered prompter.
 
 ## Interactive UI
 
@@ -92,7 +92,7 @@ Keys:
 - `?`: help.
 - `q` / Ctrl-C: exit 130, release the lock and restore the terminal. On Cannot continue, `q` instead exits 2 and retains the blocked reason; Enter returns to the picker only for Install, Remove and Restore. Ctrl-C during apply prints `Stopped. Nothing is left half-written.`; `q` elsewhere before apply prints `Quit. Nothing was changed.`
 
-`NO_COLOR` disables SGR colour; `FORCE_COLOR=1` forces it and `FORCE_COLOR=0` disables it. `FORCE_COLOR` never selects the alternate screen. Inline errors start with `! `, so they read without colour. The numbered fallback is used when raw mode is unavailable, `TERM=dumb`, the terminal is smaller than 60 columns by 12 rows, `--no-tui` is passed, or `SKILLS_NO_TUI=1` is set. Each numbered prompt states its allowed answers up front: options by number, skills by comma-separated numbers or `a`, and confirmations by `1`, `2`, `y`, `yes`, `n`, or `no`. Invalid answers are re-asked; the third invalid answer exits 2.
+`NO_COLOR` disables SGR colour; `FORCE_COLOR=1` forces it and `FORCE_COLOR=0` disables it. `FORCE_COLOR` never selects the alternate screen. Inline errors start with `! `, so they read without colour. The numbered fallback is used when raw mode is unavailable, `TERM=dumb`, the terminal is smaller than 60 columns by 12 rows, `--no-tui` is passed, or `SKILLS_NO_TUI` is `1` or `true`. Each numbered prompt states its allowed answers up front: options by number, skills by comma-separated numbers or `a`, and confirmations by `1`, `2`, `y`, `yes`, `n`, or `no`. Invalid answers are re-asked; the third invalid answer exits 2.
 
 ## Sandboxes
 

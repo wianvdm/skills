@@ -1,6 +1,6 @@
 import { colorEnabled, createPalette, MIN_COLUMNS, MIN_ROWS } from "./color.mjs";
 import { decodeChunk, KEY } from "./keys.mjs";
-import { initialState, reduce } from "./reducer.mjs";
+import { helpOpen, initialState, reduce } from "./reducer.mjs";
 import { renderFrame, renderOutput } from "./render.mjs";
 
 export const INPUT_SETTLE_MS = 30;
@@ -167,7 +167,7 @@ export function createTerminal({ stdin, stdout, env, signal, onInterrupt }) {
 
       function onData(chunk) {
         if (finished || !accepting) return;
-        const key = decodeChunk(chunk) ?? (state.previous ? KEY.HELP : null);
+        const key = decodeChunk(chunk) ?? (helpOpen(state) ? KEY.HELP : null);
         if (!key) return;
         accepting = false;
         state = reduce(state, key);

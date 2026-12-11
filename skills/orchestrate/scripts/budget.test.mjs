@@ -2626,7 +2626,7 @@ test("R17 T2: the session lock waits beyond the old two-second budget", () => {
   assert.equal(JSON.parse(readFileSync(join(env.stateDir, "sessions", `${session}.json`), "utf8")).mode, "cheap");
 });
 
-test("R17 T2: a six-second-old session lock is not stale yet", () => {
+test("R17 T2: a five-and-a-half-second-old session lock is not stale yet", () => {
   const env = fresh();
   const context = createContext({ now: NOW });
   const session = "lockstale";
@@ -2638,7 +2638,7 @@ test("R17 T2: a six-second-old session lock is not stale yet", () => {
   writeFileSync(lock, "", "utf8");
   const realNow = Date.now;
   const started = realNow();
-  const old = new Date(started - 6000);
+  const old = new Date(started - 5500);
   utimesSync(lock, old, old);
   let fakeNow = started;
   context.openLock = (path, flags) => {

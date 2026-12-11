@@ -3,7 +3,7 @@ name: orchestrate
 description: Use on '/orchestrate', or when the user asks to orchestrate, delegate, or fan work out across agents or models.
 argument-hint: "[preset] [fast|balanced|cheap] [task]"
 metadata:
-  version: "v1.2.0"
+  version: "v1.2.1"
 ---
 
 # Orchestrate

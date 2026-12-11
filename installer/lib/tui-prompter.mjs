@@ -11,6 +11,7 @@ import { createTerminal } from "./tui/terminal.mjs";
 
 export const BACK = Symbol("back");
 export const QUIT = "quit";
+const PHASE_STOP_HINT = "esc stop · q quit";
 const MENU_FOOTER = `enter back to menu${HELP_HINT} · q quit`;
 export const COMMAND_OPTIONS = [
   { value: "status", label: "Status", description: "See what is installed (changes nothing)" },
@@ -613,6 +614,21 @@ export function createTuiPrompter({ stdin, stdout, env, signal, onInterrupt }) {
     return terminal.print([{ text, tone: "selected" }], header);
   }
 
+  async function runPhase(text, stepName, work) {
+    const header = flowHeader(stepName);
+    stdin.removeListener("data", onIdleData);
+    try {
+      return await terminal.activity({
+        lines: [{ text, tone: "selected" }],
+        hint: PHASE_STOP_HINT,
+        header,
+        work,
+      });
+    } finally {
+      if (!closed && !terminal.isClosed()) watchIdleInput();
+    }
+  }
+
   function showStatus(status) {
     const lines = renderStatus(status, { env, stream: stdout }).trimEnd().split("\n");
     return terminal.print(lines, activityHeader(null, "status"));
@@ -673,6 +689,7 @@ export function createTuiPrompter({ stdin, stdout, env, signal, onInterrupt }) {
     showVersions,
     showBlocked,
     showPhase,
+    runPhase,
     deferOutput,
     summary,
     deferredSummary,

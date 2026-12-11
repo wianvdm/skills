@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { PassThrough } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
 
-import { createTerminal, INPUT_SETTLE_MS } from "./terminal.mjs";
+import { ACTIVITY_FRAME_MS, createTerminal, INPUT_SETTLE_MS } from "./terminal.mjs";
 
 const SETTLE_WAIT_MS = INPUT_SETTLE_MS + 30;
 const ENTER_ALTERNATE_SCREEN = "\x1b[?1049h";
@@ -283,4 +283,146 @@ test("item 16 ? shows the help frame and any key, even an unmapped one, redraws 
   stdin.write("\r");
   assert.deepEqual(await result, { type: "submit", value: "status" });
   assertRestored(fixture);
+});
+
+const PHASE_LINES = [{ text: "Checking remote for new versions...", tone: "selected" }];
+const PHASE_HINT = "esc stop · q quit";
+const COLOR_ENV = { FORCE_COLOR: "1", TERM: "xterm" };
+const FRAME_PATTERN = /([|/\\-]) Checking remote for new versions\.\.\./;
+
+function flushIo() {
+  return new Promise((resolve) => setImmediate(resolve));
+}
+
+async function advanceFrames(t, count) {
+  for (let index = 0; index < count; index += 1) {
+    t.mock.timers.tick(ACTIVITY_FRAME_MS);
+    await flushIo();
+  }
+}
+
+test("activity redraws distinct frames while work is pending and writes nothing after it resolves", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { stdout, terminal } = makeTerminal(t, { env: COLOR_ENV });
+  const work = Promise.withResolvers();
+  const pending = terminal.activity({ lines: PHASE_LINES, hint: PHASE_HINT, header: HEADER, work: () => work.promise });
+  await flushIo();
+  await advanceFrames(t, 2);
+  const frames = stdout.writes.map((text) => FRAME_PATTERN.exec(text)?.[1]).filter(Boolean);
+  assert.deepEqual(frames, ["|", "/", "-"]);
+  work.resolve("done");
+  assert.equal(await pending, "done");
+  const writesAtStop = stdout.writes.length;
+  await advanceFrames(t, 3);
+  assert.equal(stdout.writes.length, writesAtStop);
+});
+
+test("activity serialises frames: a slow write is never overlapped by the next frame", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { stdout, terminal } = makeTerminal(t, { env: COLOR_ENV });
+  const work = Promise.withResolvers();
+  const pending = terminal.activity({ lines: PHASE_LINES, hint: PHASE_HINT, header: HEADER, work: () => work.promise });
+  await flushIo();
+  stdout.hold = true;
+  await advanceFrames(t, 4);
+  assert.equal(stdout.writes.filter((text) => FRAME_PATTERN.test(text)).length, 2);
+  stdout.release();
+  await flushIo();
+  work.resolve();
+  await pending;
+});
+
+test("activity under NO_COLOR draws one static line with no frame prefix and no interval", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { stdout, terminal } = makeTerminal(t);
+  const work = Promise.withResolvers();
+  const pending = terminal.activity({ lines: PHASE_LINES, hint: PHASE_HINT, header: HEADER, work: () => work.promise });
+  await flushIo();
+  await advanceFrames(t, 3);
+  const phaseWrites = stdout.writes.filter((text) => text.includes("Checking remote"));
+  assert.equal(phaseWrites.length, 1);
+  assert.match(phaseWrites[0], /\nChecking remote for new versions\.\.\./);
+  assert.doesNotMatch(phaseWrites[0], FRAME_PATTERN);
+  work.resolve();
+  await pending;
+});
+
+test("activity maps Esc, q and Ctrl-C to the interrupt callback and ignores other keys", async (t) => {
+  const interrupts = [];
+  const { stdin, terminal } = makeTerminal(t, { onInterrupt: () => interrupts.push("interrupt") });
+  const work = Promise.withResolvers();
+  const pending = terminal.activity({ lines: PHASE_LINES, hint: PHASE_HINT, header: HEADER, work: () => work.promise });
+  await flushIo();
+  for (const chunk of ["x", "\r", "\x1b[A"]) stdin.write(chunk);
+  await flushIo();
+  assert.equal(interrupts.length, 0);
+  for (const chunk of ["\x1b", "q", "\x03"]) {
+    stdin.write(chunk);
+    await flushIo();
+  }
+  assert.equal(interrupts.length, 3);
+  work.resolve();
+  await pending;
+  assert.equal(stdin.listenerCount("data"), 0);
+});
+
+test("activity stops animating and detaches its key reader when work rejects", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { stdin, stdout, terminal } = makeTerminal(t, { env: COLOR_ENV });
+  const failure = new Error("remote failed");
+  await assert.rejects(terminal.activity({ lines: PHASE_LINES, hint: PHASE_HINT, header: HEADER, work: async () => { throw failure; } }), failure);
+  const writesAtStop = stdout.writes.length;
+  await advanceFrames(t, 3);
+  assert.equal(stdout.writes.length, writesAtStop);
+  assert.equal(stdin.listenerCount("data"), 0);
+});
+
+test("activity clears the screen on the first frame only and keeps the hint out of the summary", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { stdout, terminal } = makeTerminal(t, { env: COLOR_ENV });
+  const work = Promise.withResolvers();
+  const pending = terminal.activity({ lines: PHASE_LINES, hint: PHASE_HINT, header: HEADER, work: () => work.promise });
+  await flushIo();
+  await advanceFrames(t, 2);
+  const frames = stdout.writes.filter((text) => FRAME_PATTERN.test(text));
+  assert.equal(frames.length, 3);
+  assert.ok(frames[0].includes("\x1b[2J"));
+  for (const frame of frames.slice(1)) assert.ok(!frame.includes("\x1b[2J") && frame.startsWith("\x1b[H"));
+  assert.ok(frames[0].includes(PHASE_HINT));
+  assert.deepEqual(terminal.summary(), PHASE_LINES);
+  work.resolve();
+  await pending;
+});
+
+test("a terminal signal mid-activity stops the frames before the alternate screen is left", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const interrupts = [];
+  const context = makeTerminal(t, { env: COLOR_ENV, onInterrupt: () => interrupts.push("interrupt") });
+  const work = Promise.withResolvers();
+  const pending = context.terminal.activity({ lines: PHASE_LINES, hint: PHASE_HINT, header: HEADER, work: () => work.promise });
+  await flushIo();
+  emitProcessSignal("SIGTERM", context.signalListeners.SIGTERM);
+  await flushIo();
+  await advanceFrames(t, 3);
+  assert.equal(context.stdout.writes.at(-1), RESTORE_TERMINAL);
+  assert.equal(interrupts.length, 1);
+  work.resolve();
+  await pending;
+});
+
+test("a failed frame write interrupts the run instead of being swallowed", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const interrupts = [];
+  const { stdout, terminal } = makeTerminal(t, { env: COLOR_ENV, onInterrupt: () => interrupts.push("interrupt") });
+  const work = Promise.withResolvers();
+  const pending = terminal.activity({ lines: PHASE_LINES, hint: PHASE_HINT, header: HEADER, work: () => work.promise });
+  await flushIo();
+  stdout.throwNext = true;
+  await advanceFrames(t, 1);
+  assert.equal(interrupts.length, 1);
+  const writesAtStop = stdout.writes.length;
+  await advanceFrames(t, 3);
+  assert.equal(stdout.writes.length, writesAtStop);
+  work.resolve("kept");
+  assert.equal(await pending, "kept");
 });

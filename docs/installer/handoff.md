@@ -52,7 +52,7 @@ Done and verified; everything was uncommitted until this PR.
 3. Merge this PR; verify `check` and `update` live against GitHub main.
 4. README plus install, usage and preset guides.
 5. Orchestrate leftovers: done. Retired settings are unknown keys, `createSession` requires a snapshot, state lives at `~/.orchestrate-state` with history at `~/.orchestrate-state/history`.
-6. Deferred: batched remote blob fetch (performance only).
+6. Remote feedback (council item 6): done. Remote git is async and batched with abort, and the TUI Check/Update phase line spins (ASCII frames, Esc, q or Ctrl-C exits 130; static under `NO_COLOR`).
 
 Known limits: a paste arriving more than 40 ms after a prompt could answer it in the numbered fallback. The Claude Code headless order path, Node 22 and POSIX were not run locally.
 

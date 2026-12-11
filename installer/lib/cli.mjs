@@ -547,6 +547,14 @@ async function reportPhase({ reporter, prompter }, text, stepName) {
   await reporter.phase(text, { interactive: Boolean(prompter) });
 }
 
+async function runVersionsPhase({ reporter, prompter }, text, work) {
+  if (reporter.json || !prompter?.isTui) {
+    await reportPhase({ reporter, prompter }, text, "Versions");
+    return work();
+  }
+  return prompter.runPhase(text, "Versions", work);
+}
+
 function versionSource(flags, cwd) {
   if (flags.source) return path.resolve(cwd, flags.source);
   return flags.remote ?? DEFAULT_REMOTE_URL;
@@ -1039,17 +1047,20 @@ async function runCheck({ flags, env, cwd, reporter, prompter, menuLoop, signal 
   const target = prepareReadTarget({ flags, env, cwd });
   const record = readCommandRecord(target);
   const names = managedNames({ record, selection: flags.skill });
-  await reportPhase({ reporter, prompter }, `Checking ${versionSource(flags, cwd)} for new versions...`, "Versions");
-  const comparison = await compareVersions({
-    target: target.skillsDir,
-    names,
-    record,
-    sourcePath: flags.source ? path.resolve(cwd, flags.source) : undefined,
-    url: flags.remote ?? DEFAULT_REMOTE_URL,
-    env,
-    installerVersion: INSTALLER_VERSION,
-    signal,
-  });
+  const comparison = await runVersionsPhase(
+    { reporter, prompter },
+    `Checking ${versionSource(flags, cwd)} for new versions...`,
+    () => compareVersions({
+      target: target.skillsDir,
+      names,
+      record,
+      sourcePath: flags.source ? path.resolve(cwd, flags.source) : undefined,
+      url: flags.remote ?? DEFAULT_REMOTE_URL,
+      env,
+      installerVersion: INSTALLER_VERSION,
+      signal,
+    }),
+  );
   const exit = comparison.skills.some((skill) => skill.changed && skill.status !== "downgrade") ? 1 : 0;
   if (!prompter?.showVersions || reporter.json) {
     reporter.check(comparison);
@@ -1190,18 +1201,23 @@ async function runWriteCommand(options) {
   try {
     const resolveSource = command === "update" ? async ({ record }) => {
       const names = managedNames({ record, selection: flags.skill });
-      await reportPhase({ reporter, prompter }, `Checking ${versionSource(flags, cwd)} for new versions...`, "Versions");
-      updateComparison = await compareVersions({
-        target: target.skillsDir,
-        names,
-        record,
-        sourcePath: flags.source ? path.resolve(cwd, flags.source) : undefined,
-        url: flags.remote ?? DEFAULT_REMOTE_URL,
-        env,
-        installerVersion: INSTALLER_VERSION,
-        signal,
-      });
-      return sourceForUpdate({ target: target.skillsDir, comparison: updateComparison, env, signal });
+      return runVersionsPhase(
+        { reporter, prompter },
+        `Checking ${versionSource(flags, cwd)} for new versions...`,
+        async () => {
+          updateComparison = await compareVersions({
+            target: target.skillsDir,
+            names,
+            record,
+            sourcePath: flags.source ? path.resolve(cwd, flags.source) : undefined,
+            url: flags.remote ?? DEFAULT_REMOTE_URL,
+            env,
+            installerVersion: INSTALLER_VERSION,
+            signal,
+          });
+          return sourceForUpdate({ target: target.skillsDir, comparison: updateComparison, env, signal });
+        },
+      );
     } : null;
     const context = await loadWriteContext({ target, flags, interactive, prompter, reporter, env, cwd, resolveSource });
     if (updateComparison) {

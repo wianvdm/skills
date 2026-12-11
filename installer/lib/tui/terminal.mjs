@@ -4,6 +4,10 @@ import { helpOpen, initialState, reduce } from "./reducer.mjs";
 import { renderFrame, renderOutput } from "./render.mjs";
 
 export const INPUT_SETTLE_MS = 30;
+export const ACTIVITY_FRAME_MS = 100;
+
+const ACTIVITY_FRAMES = ["|", "/", "-", "\\"];
+const ACTIVITY_STOP_KEYS = new Set([KEY.BACK, KEY.QUIT, KEY.INTERRUPT]);
 
 const ALTERNATE_SCREEN_ENTER = "\x1b[?1049h";
 const ALTERNATE_SCREEN_LEAVE = "\x1b[?1049l";
@@ -32,9 +36,11 @@ function discardBufferedInput(stdin) {
 }
 
 export function createTerminal({ stdin, stdout, env, signal, onInterrupt }) {
-  const palette = createPalette(colorEnabled({ env, stream: stdout }));
+  const colored = colorEnabled({ env, stream: stdout });
+  const palette = createPalette(colored);
   let closed = false;
   let activePrompt = null;
+  let activeActivity = null;
   let currentHeader = null;
   let pendingSummary = [];
   let deferredLines = [];
@@ -49,6 +55,7 @@ export function createTerminal({ stdin, stdout, env, signal, onInterrupt }) {
     if (closed) return;
     closed = true;
     activePrompt?.cancel();
+    activeActivity?.cancel();
     try {
       stdin.setRawMode(false);
     } finally {
@@ -80,6 +87,72 @@ export function createTerminal({ stdin, stdout, env, signal, onInterrupt }) {
     });
     pendingSummary = [...lines];
     await write(stdout, `${CURSOR_HOME}${CLEAR_SCREEN}${output.join("\n")}`);
+  }
+
+  async function activity({ lines, hint, header, work }) {
+    if (closed) throw new Error("Terminal is closed.");
+    if (header) currentHeader = header;
+    const activityHeader = currentHeader;
+    const activityLines = [...takeDeferredLines(), ...lines, { text: hint, tone: "dim" }];
+    let frameIndex = 0;
+    let stopped = false;
+    let timer = null;
+    let inFlight = Promise.resolve();
+    let framesDrawn = 0;
+
+    function frameLines() {
+      if (!colored) return activityLines;
+      const [first, ...rest] = activityLines;
+      return [{ ...first, text: `${ACTIVITY_FRAMES[frameIndex]} ${first.text}` }, ...rest];
+    }
+
+    function draw() {
+      const reposition = framesDrawn === 0 ? `${CURSOR_HOME}${CLEAR_SCREEN}` : CURSOR_HOME;
+      framesDrawn += 1;
+      const output = renderOutput({
+        header: activityHeader,
+        lines: frameLines(),
+        columns: stdout.columns ?? MIN_COLUMNS,
+        rows: stdout.rows ?? MIN_ROWS,
+        palette,
+      });
+      return write(stdout, `${reposition}${output.join("\n")}`);
+    }
+
+    function scheduleNextFrame() {
+      if (stopped) return;
+      timer = setTimeout(() => {
+        if (stopped) return;
+        frameIndex = (frameIndex + 1) % ACTIVITY_FRAMES.length;
+        inFlight = draw().then(scheduleNextFrame, () => {
+          stop();
+          onInterrupt?.();
+        });
+      }, ACTIVITY_FRAME_MS);
+    }
+
+    function onActivityData(chunk) {
+      if (ACTIVITY_STOP_KEYS.has(decodeChunk(chunk))) onInterrupt?.();
+    }
+
+    function stop() {
+      stopped = true;
+      clearTimeout(timer);
+      return inFlight;
+    }
+
+    pendingSummary = [...lines];
+    activeActivity = { cancel: stop };
+    stdin.on("data", onActivityData);
+    try {
+      await draw();
+      if (colored) scheduleNextFrame();
+      return await work();
+    } finally {
+      await stop();
+      activeActivity = null;
+      stdin.removeListener("data", onActivityData);
+    }
   }
 
   function deferOutput(lines) {
@@ -198,5 +271,9 @@ export function createTerminal({ stdin, stdout, env, signal, onInterrupt }) {
     throw error;
   }
 
-  return { prompt, print, deferOutput, summary, deferredSummary: getDeferredSummary, resetSummary, setHeader, close };
+  function isClosed() {
+    return closed;
+  }
+
+  return { prompt, print, activity, isClosed, deferOutput, summary, deferredSummary: getDeferredSummary, resetSummary, setHeader, close };
 }

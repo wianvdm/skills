@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import http from "node:http";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
@@ -1244,3 +1245,48 @@ test("item 12 the install picker is an aligned table with plain state words and 
   assert.match(frame, /beta +v1\.2\.0 +on disk, not tracked +you decide/);
   assert.doesNotMatch(frame, /absent|unmanaged/);
 });
+
+async function stalledRemote(t) {
+  const connected = Promise.withResolvers();
+  const sockets = new Set();
+  const server = http.createServer(() => connected.resolve());
+  server.on("connection", (socket) => {
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => {
+    for (const socket of sockets) socket.destroy();
+    server.close();
+  });
+  return { url: `http://127.0.0.1:${server.address().port}/remote.git`, connected: connected.promise };
+}
+
+const CACHE_ENTRY = /(^|[\\/])cache([\\/]|$)/;
+
+function treeOutsideCache(root) {
+  if (!fs.existsSync(root)) return [];
+  return fs.readdirSync(root, { recursive: true }).filter((entry) => !CACHE_ENTRY.test(entry)).sort();
+}
+
+for (const [keyName, key] of [["Ctrl-C", CTRL_C], ["Esc", ESC], ["q", "q"]]) {
+  test(`${keyName} during the TUI Check phase exits 130 and leaves no partial state`, async (t) => {
+    const { box, run } = await fixture(t);
+    assert.equal((await run(["install", "--all", "--apply"])).exit, 0);
+    const remote = await stalledRemote(t);
+    const stateBefore = treeOutsideCache(box.stateDir);
+    const targetBefore = treeOutsideCache(box.target);
+    const result = await drive(run, ["check", "--remote", remote.url], [
+      { text: "for new versions...", key },
+    ]);
+    assert.equal(result.exit, INTERRUPTED_EXIT, result.stderr);
+    assert.match(stripAnsi(result.output), /for new versions\.\.\./);
+    assert.deepEqual(treeOutsideCache(box.stateDir), stateBefore);
+    assert.deepEqual(treeOutsideCache(box.target), targetBefore);
+    const cacheRoot = path.join(box.target, ".skills-installer", "cache");
+    const cacheEntries = fs.existsSync(cacheRoot) ? fs.readdirSync(cacheRoot) : [];
+    assert.deepEqual(cacheEntries.filter((entry) => !entry.startsWith("remote.git")), []);
+    assert.match(stripAnsi(result.output), /Quit\. Nothing was changed\./);
+    assertRestored(result);
+  });
+}

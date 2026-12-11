@@ -481,3 +481,15 @@ test("an abort while check or update waits on the remote exits 130 and leaves no
     assert.deepEqual(listTree(cacheRoot).filter((entry) => !entry.startsWith("remote.git")), []);
   }
 });
+
+test("the numbered fallback prints the static phase line once and --json prints none", async (t) => {
+  const { box, run } = await makeCliFixture(t);
+  assert.equal((await run(["install", "--all", "--apply", "--json"])).exit, 0);
+  const numbered = await run(["check", "--source", box.repo], { answers: [] });
+  const phaseLine = `Checking ${path.resolve(box.repo)} for new versions...`;
+  const printed = numbered.stdout + numbered.stderr;
+  assert.equal(printed.split(phaseLine).length - 1, 1, printed);
+  assert.doesNotMatch(printed, /[|/\\-] Checking/);
+  const json = await run(["check", "--source", box.repo, "--json"], { answers: [] });
+  assert.doesNotMatch(json.stdout + json.stderr, /for new versions/);
+});

@@ -117,7 +117,7 @@ Never retry an interrupted write blindly. Rerun the same command without `--appl
 
 ## TUI basics
 
-Run the installer without a command in a supported terminal to open the menu. Up/down moves, Space toggles a skill, `a` selects all or none, Enter continues, `d` toggles plan detail, Esc goes back, `?` opens help, and `y` or `n` confirms or cancels apply. `q` or Ctrl-C exits. See the [installer reference](../../installer/README.md#interactive-ui) for every key and the numbered fallback.
+Run the installer without a command in a supported terminal to open the menu. Up/down moves, Space toggles a skill, `a` selects all or none, Enter continues, `d` toggles plan detail, Esc goes back, `?` opens help, and `y` or `n` confirms or cancels apply. `q` or Ctrl-C exits; Esc, `q` or Ctrl-C also stops a running Check or Update. See the [installer reference](../../installer/README.md#interactive-ui) for every key and the numbered fallback.
 
 ## The same commands through Claude Code
 

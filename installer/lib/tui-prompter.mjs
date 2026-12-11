@@ -20,6 +20,7 @@ export const COMMAND_OPTIONS = [
   { value: "sandbox", label: "Sandbox", description: "Try the installer in a throwaway folder" },
 ];
 const SHORT_SHA_LENGTH = 7;
+const FULL_SHA_PATTERN = /^[0-9a-f]{40,64}$/;
 const NEEDS_INSTALLED = ["check", "update", "remove", "configure"];
 const NO_SAVED_COPIES = { short: "no saved copies", reason: "Restore needs a saved copy." };
 const NOTHING_INSTALLED = { short: "nothing installed", reason: "Install a skill first." };
@@ -69,7 +70,8 @@ function commandStateLine(counts) {
 }
 
 function sourceLabel({ source, sourceDirty }) {
-  return `${source.slice(0, SHORT_SHA_LENGTH)}${sourceDirty ? "*" : ""}`;
+  const label = FULL_SHA_PATTERN.test(source) ? source.slice(0, SHORT_SHA_LENGTH) : source;
+  return `${label}${sourceDirty ? "*" : ""}`;
 }
 
 function selectOption(option) {

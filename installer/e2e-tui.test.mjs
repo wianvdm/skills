@@ -853,7 +853,7 @@ test("item 10 a recoverable error offers the menu and the exit code is the last 
     { text: "enter back to menu · q quit", key: "q" },
   ]);
   assert.equal(quitAtError.exit, 3, quitAtError.stderr);
-  assert.match(stripAnsi(quitAtError.output), /Exit: 3\n$/);
+  assert.match(stripAnsi(quitAtError.output), /! Expected property name[\s\S]*Exit: 3\n$/);
 
   const quitAtMenu = await drive(run, [], [
     { text: "Choose a command.", key: ENTER },
@@ -862,6 +862,23 @@ test("item 10 a recoverable error offers the menu and the exit code is the last 
   ]);
   assert.equal(quitAtMenu.exit, 3, quitAtMenu.stderr);
   assert.match(quitAtMenu.stderr, /^Error: .+\n$/);
+});
+
+test("R1 a blocked plan after a recoverable error ends with its own exit and no stale error", async (t) => {
+  const { run } = await restoreFixture(t);
+  const down = { text: "Choose a command.", key: DOWN };
+  const result = await drive(run, ["--snapshot", "alpha/missing"], [
+    down, down, down,
+    { text: "Choose a command.", key: ENTER },
+    { text: "require restore", key: ENTER },
+    down, down, down, down, down,
+    { text: "Choose a command.", key: ENTER },
+    { text: "On this machine", key: "a" },
+    { text: "[x] alpha", key: ENTER },
+    { text: "Restore · Cannot continue", key: "q" },
+  ]);
+  assert.equal(result.exit, 2, result.combined);
+  assert.equal(result.stderr, "", result.combined);
 });
 
 test("apply and JSON on a TTY never enter the alternate screen", async (t) => {

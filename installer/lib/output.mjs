@@ -75,6 +75,7 @@ Safety and source:
   --allow-dirty-source    Allow a dirty source checkout
 
 General:
+  --no-tui                Use the numbered prompts instead of the full-screen UI (or set SKILLS_NO_TUI=1)
   -h, --help              Show this help
   --version               Show the installer version
 

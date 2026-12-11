@@ -186,7 +186,7 @@ function tableOptionLine({ screen, state, index, row }) {
   return { text: `${marker}${box} ${row}`.trimEnd(), tone: optionTone(option, focused), mark };
 }
 
-function optionLine(screen, state, index, table) {
+function optionLine({ screen, state, index, table }) {
   if (table) return tableOptionLine({ screen, state, index, row: table.rows[index] });
   const option = screen.options[index];
   const focused = index === state.cursor;
@@ -246,9 +246,9 @@ function optionDetail(option, columns) {
     .map((line) => ({ text: `    ${line}`, tone: "dim" }));
 }
 
-function allOptionLines(screen, state, columns, table) {
+function allOptionLines({ screen, state, columns, table }) {
   return screen.options.flatMap((option, index) => [
-    optionLine(screen, state, index, table),
+    optionLine({ screen, state, index, table }),
     ...optionDetail(option, columns),
   ]);
 }
@@ -262,7 +262,7 @@ function optionLines({ screen, state, columns, available }) {
 
 function windowedOptionLines({ screen, state, columns, available, table }) {
   if (screen.showAllDetails) {
-    const all = allOptionLines(screen, state, columns, table);
+    const all = allOptionLines({ screen, state, columns, table });
     if (all.length <= available) return all;
   }
   const detail = optionDetail(screen.options[state.cursor], columns);
@@ -273,7 +273,7 @@ function windowedOptionLines({ screen, state, columns, available, table }) {
   const end = Math.min(screen.options.length, start + count);
   const lines = [];
   for (let index = start; index < end; index += 1) {
-    lines.push(optionLine(screen, state, index, table));
+    lines.push(optionLine({ screen, state, index, table }));
     if (index === state.cursor) lines.push(...visibleDetail);
   }
   return lines;
@@ -471,7 +471,7 @@ export function renderFrame({ header, state, deferredLines = [], columns, rows, 
   const errorLines = state.error ? [{ text: state.error, tone: "error" }] : [];
   const afterCount = errorLines.length + 1;
   const hasOptions = state.screen.kind === "select" || state.screen.kind === "checkbox";
-  const bodyLineCount = hasOptions ? state.screen.options.length + (state.screen.columns ? 1 : 0) : staticLines(state, columns).length;
+  const bodyLineCount = hasOptions ? state.screen.options.length + (state.screen.columns && state.screen.header !== false ? 1 : 0) : staticLines(state, columns).length;
   const requiredBodyLines = Math.min(1, bodyLineCount);
   const fixedCount = heading.length + title.length + requiredBodyLines + afterCount;
   const extras = clipExtraLines(deferred, payload, Math.max(0, rows - fixedCount));

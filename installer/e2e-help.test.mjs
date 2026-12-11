@@ -49,6 +49,7 @@ test("help exits before target resolution and sandbox creation from every argume
     assert.equal(result.status, 0, `${args.join(" ")}: ${result.stderr}`);
     assert.ok(result.stdout.startsWith("Usage: skills"), args.join(" "));
     assert.match(result.stdout, /-h, --help/);
+    assert.match(result.stdout, /^  --no-tui {16}Use the numbered prompts instead of the full-screen UI \(or set SKILLS_NO_TUI=1\)$/m);
     assert.equal(result.stderr, "", args.join(" "));
     assert.equal(fs.existsSync(target), false, args.join(" "));
     assert.deepEqual(fs.readdirSync(root).filter((name) => name.startsWith("skills-sandbox-")), []);

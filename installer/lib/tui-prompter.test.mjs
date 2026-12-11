@@ -870,6 +870,16 @@ test("item 13 the header shows a short SHA and a star when the source is dirty",
   await clean;
 });
 
+test("R2 the header keeps a non-SHA source label whole", async (t) => {
+  const { stdin, prompter, text } = fixture(t);
+  prompter.setContext({ source: "no commit id", sourceDirty: false });
+  const command = prompter.selectCommand();
+  await delay(SETTLE_MS);
+  assert.match(latestFrame(text), /source no commit id\n/);
+  await press(stdin, "\r");
+  await command;
+});
+
 test("item 13 the Configure and Restore pickers carry their own step name, not Decisions", async (t) => {
   const { stdin, prompter, text } = fixture(t);
   prompter.setContext({ command: "configure" });

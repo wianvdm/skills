@@ -1359,10 +1359,10 @@ function menuState({ target, source }) {
   };
 }
 
-function chooseCommand({ flags, env, cwd, prompter, lastExit }) {
+function chooseCommand({ flags, env, cwd, prompter, source, lastExit }) {
   if (prompter.isTui) {
     const target = prepareReadTarget({ flags, env, cwd });
-    prompter.setContext(menuState({ target, source: loadSource({ repoRoot: REPOSITORY_ROOT }) }));
+    prompter.setContext(menuState({ target, source }));
   }
   return prompter.selectCommand({ quitValue: lastExit === null ? undefined : QUIT });
 }
@@ -1405,6 +1405,7 @@ export async function main(argv = process.argv.slice(2), options = {}) {
     env,
   });
   let prompter = null;
+  let menuSource = null;
   let exitCode = 0;
   let applyStarted = false;
   let skippedSkills = 0;
@@ -1445,11 +1446,11 @@ export async function main(argv = process.argv.slice(2), options = {}) {
       prompter = useTui ? createTuiPrompter(prompterSettings) : createPrompter(prompterSettings);
       if (prompter.isTui) reporter.deferOutput(prompter.deferOutput);
       const target = prepareReadTarget({ flags: parsed.flags, env, cwd });
-      const source = loadSource({ repoRoot: REPOSITORY_ROOT });
+      menuSource = loadSource({ repoRoot: REPOSITORY_ROOT });
       prompter.setContext({
         target: target.skillsDir,
-        source: source.commit ?? "unknown",
-        sourceDirty: source.dirty,
+        source: menuSource.commit ?? "unknown",
+        sourceDirty: menuSource.dirty,
         sandboxId: env.SKILLS_SANDBOX_ID,
       });
     }
@@ -1463,9 +1464,10 @@ export async function main(argv = process.argv.slice(2), options = {}) {
       }
       const menuLoop = requestedCommand === null && Boolean(prompter?.isTui);
       const command = requestedCommand ?? (interactive
-        ? await chooseCommand({ flags: parsed.flags, env, cwd, prompter, lastExit })
+        ? await chooseCommand({ flags: parsed.flags, env, cwd, prompter, source: menuSource, lastExit })
         : "status");
       if (command === QUIT) return finish(lastExit);
+      lastError = null;
       prompter?.setContext({ command });
       if (command === "sandbox") {
         prompter?.close();

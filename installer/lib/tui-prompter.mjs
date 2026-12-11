@@ -7,6 +7,8 @@ import { noticeLineCount, payloadScrollMetrics, renderTable } from "./tui/render
 import { createTerminal } from "./tui/terminal.mjs";
 
 export const BACK = Symbol("back");
+export const QUIT = "quit";
+const MENU_FOOTER = "enter back to menu · q quit";
 export const COMMAND_OPTIONS = [
   { value: "status", label: "Status", detail: "Show managed state and snapshots without writing." },
   { value: "check", label: "Check", detail: "Check managed skill and installer versions without planning changes." },
@@ -344,8 +346,9 @@ export function createTuiPrompter({ stdin, stdout, env, signal, onInterrupt }) {
     terminal.setHeader(flowHeader(null));
   }
 
-  async function selectCommand() {
+  async function selectCommand({ quitValue } = {}) {
     setContext({ command: null });
+    summaryOnlyLines.splice(0, summaryOnlyLines.length);
     const options = COMMAND_OPTIONS
       .filter((option) => !env.SKILLS_SANDBOX_ROOT || option.value !== "sandbox")
       .map((option) => option.value === "restore" && context.hasSnapshots === false
@@ -358,7 +361,7 @@ export function createTuiPrompter({ stdin, stdout, env, signal, onInterrupt }) {
         }
         : option);
     return request({
-      kind: "select", title: "Command", prompt: "Choose a command.", options, back: false,
+      kind: "select", title: "Command", prompt: "Choose a command.", options, back: false, quitValue,
     });
   }
 
@@ -469,29 +472,46 @@ export function createTuiPrompter({ stdin, stdout, env, signal, onInterrupt }) {
     return terminal.print(lines, outputHeader);
   }
 
-  function showVersions(lines, { review = false } = {}) {
+  function versionsFooter({ review, backToMenu }) {
+    if (review) return "enter review the update plan · esc back · q quit";
+    return backToMenu ? MENU_FOOTER : "enter close · q quit";
+  }
+
+  function showVersions(lines, { review = false, backToMenu = false } = {}) {
     return request({
       kind: "notice",
       title: "Versions",
       lines,
       back: review,
-      footer: review ? "enter review the update plan · esc back · q quit" : "enter close · q quit",
+      footer: versionsFooter({ review, backToMenu }),
+      quitValue: backToMenu ? QUIT : undefined,
     }, "Versions");
   }
 
   const summaryOnlyLines = [];
 
-  function showBlocked(lines, { returnToPicker }) {
-    const errorLines = lines.filter((line) => typeof line === "object" && line.tone === "error");
-    summaryOnlyLines.splice(0, summaryOnlyLines.length, ...errorLines);
+  function cannotContinue(lines, footer) {
     const screen = { kind: "notice", title: "Cannot continue", lines, wrapLines: true };
     return request({
       ...screen,
       scrollLineCount: noticeLineCount(screen, stdout.columns ?? MIN_COLUMNS),
       back: false,
-      footer: returnToPicker ? "enter back to skills · q quit" : "enter close · q quit",
-      quitValue: "quit",
+      footer,
+      quitValue: QUIT,
     }, null, activityHeader("Cannot continue"));
+  }
+
+  function showBlocked(lines, { returnToPicker }) {
+    const errorLines = lines.filter((line) => typeof line === "object" && line.tone === "error");
+    summaryOnlyLines.splice(0, summaryOnlyLines.length, ...errorLines);
+    return cannotContinue(lines, returnToPicker ? "enter back to skills · q quit" : "enter close · q quit");
+  }
+
+  function showError(message) {
+    const lines = String(message).split("\n").map((text, index) => ({
+      text: index === 0 ? `! ${text}` : text, tone: "error",
+    }));
+    return cannotContinue(lines, MENU_FOOTER);
   }
 
   function showPhase(text, stepName = "Versions") {
@@ -502,6 +522,19 @@ export function createTuiPrompter({ stdin, stdout, env, signal, onInterrupt }) {
   function showStatus(status) {
     const lines = renderStatus(status, { env, stream: stdout }).trimEnd().split("\n");
     return terminal.print(lines, activityHeader(null, "status"));
+  }
+
+  function reviewStatus(status) {
+    const lines = renderStatus(status, { env, stream: stdout }).trimEnd().split("\n");
+    summaryOnlyLines.splice(0, summaryOnlyLines.length, ...lines);
+    return request({
+      kind: "notice",
+      title: "Skills",
+      lines,
+      back: false,
+      footer: `up/down scroll · ${MENU_FOOTER}`,
+      quitValue: QUIT,
+    }, null, activityHeader(null, "status"));
   }
 
   function showNotice(text) {
@@ -540,6 +573,8 @@ export function createTuiPrompter({ stdin, stdout, env, signal, onInterrupt }) {
     progress,
     showResult,
     showStatus,
+    reviewStatus,
+    showError,
     showNotice,
     showVersions,
     showBlocked,

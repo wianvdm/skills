@@ -52,6 +52,7 @@ State layout: the record is `<target>/.skills-install.json`. Everything else sit
 - Source is always the checkout the installer runs from.
 - `? mode` -> TTY and no `--apply`: interactive. Otherwise non-interactive: every decision comes from a flag or its `[ni]` default, and a decision with no safe default stops with exit 2 and names the flag.
 - `? command` -> `status | install | remove | restore`. None: interactive menu; `[ni]` `status`.
+- One command per run, except in the TUI: a command chosen from the menu that ends read-only (Status, Check, Update with nothing to update) or fails with a recoverable error offers `enter back to menu · q quit`. Enter returns to the menu, `q` ends the run. Exit code is the last command's (the error's after a recoverable error). `q` at the menu exits with it; `q` at a menu that ran nothing exits 130. A command named on the command line, `--json`, non-interactive runs and the numbered fallback run one command and exit with its code.
 - Every write command builds a plan first. Interactive confirms it. Non-interactive executes only with `--apply`; without it, print the plan and exit 0, or exit 1 when there is work.
 
 ### 6.1 Preflight

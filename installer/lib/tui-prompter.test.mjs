@@ -619,3 +619,65 @@ test("P7 setup Undo block shows whole in one viewport at 60x24", async (t) => {
   await press(stdin, "\r");
   assert.equal(await answer, "skip");
 });
+
+const STATUS = {
+  target: "C:/tmp/skills",
+  source: { commit: "abc123" },
+  record: { status: "ok" },
+  skills: [],
+  snapshotBytes: 0,
+};
+
+test("item 10 reviewStatus offers the menu, scrolls, and keeps the table for the main screen", async (t) => {
+  const { stdin, prompter, text } = fixture(t);
+  const back = prompter.reviewStatus(STATUS);
+  await delay(SETTLE_MS);
+  assert.match(text(), /up\/down scroll · enter back to menu · q quit/);
+  await press(stdin, "\r");
+  assert.equal(await back, "continue");
+  assert.ok(prompter.summary().some((line) => line.includes("Snapshot disk use: 0 bytes")));
+
+  const quit = prompter.reviewStatus(STATUS);
+  await press(stdin, "q");
+  assert.equal(await quit, "quit");
+});
+
+test("item 10 showError names the reason and returns the choice", async (t) => {
+  const { stdin, prompter, text } = fixture(t);
+  prompter.setContext({ command: "configure" });
+  const back = prompter.showError("configure requires an installed skill.");
+  await delay(SETTLE_MS);
+  assert.match(text(), /Configure · Cannot continue/);
+  assert.match(text(), /! configure requires an installed skill\./);
+  assert.match(text(), /enter back to menu · q quit/);
+  await press(stdin, "\r");
+  assert.equal(await back, "continue");
+
+  const quit = prompter.showError("again");
+  await press(stdin, "q");
+  assert.equal(await quit, "quit");
+});
+
+test("item 10 the menu quits with the given value and still interrupts without one", async (t) => {
+  const { stdin, prompter } = fixture(t);
+  const quit = prompter.selectCommand({ quitValue: "quit" });
+  await press(stdin, "q");
+  assert.equal(await quit, "quit");
+  const interrupted = prompter.selectCommand();
+  await press(stdin, "q");
+  await assert.rejects(interrupted, TuiInterruptError);
+});
+
+test("item 10 a Check ending offers the menu only when asked", async (t) => {
+  const { stdin, prompter, text } = fixture(t);
+  const close = prompter.showVersions(["alpha  v1  v2"]);
+  await delay(SETTLE_MS);
+  assert.match(text(), /enter close · q quit/);
+  await press(stdin, "\r");
+  assert.equal(await close, "continue");
+  const menu = prompter.showVersions(["alpha  v1  v2"], { backToMenu: true });
+  await delay(SETTLE_MS);
+  assert.match(text().split("\x1b[H\x1b[2J").at(-1), /enter back to menu · q quit/);
+  await press(stdin, "q");
+  assert.equal(await menu, "quit");
+});

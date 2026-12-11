@@ -738,9 +738,10 @@ test("MUST 5 Check reviews versions and an unchanged Update has a clear ending",
 
 test("the command menu is first and Status alone renders and summarizes the table", async (t) => {
   const { box, run } = await fixture(t);
-  const result = await drive(run, [], [{ text: "Choose a command.", key: ENTER }], {
-    env: { ...box.env, NO_COLOR: "1" },
-  });
+  const result = await drive(run, [], [
+    { text: "Choose a command.", key: ENTER },
+    { text: "enter back to menu · q quit", key: "q" },
+  ], { env: { ...box.env, NO_COLOR: "1" } });
   assert.equal(result.exit, 0, result.stderr);
   const menuIndex = result.output.indexOf("Choose a command.");
   const tableIndex = result.output.indexOf("Name   State");
@@ -752,6 +753,108 @@ test("the command menu is first and Status alone renders and summarizes the tabl
   const restoreIndex = result.output.lastIndexOf(RESTORE_TERMINAL);
   assert.ok(result.output.indexOf("Snapshot disk use:", restoreIndex) > restoreIndex);
   assert.match(stripAnsi(result.output), /Exit: 0\n$/);
+});
+
+test("item 10 Status returns to the menu on enter and q there exits with the Status code", async (t) => {
+  const { run } = await fixture(t);
+  const result = await drive(run, [], [
+    { text: "Choose a command.", key: ENTER },
+    { text: "enter back to menu · q quit", key: ENTER },
+    { text: "Choose a command.", key: "q" },
+  ]);
+  assert.equal(result.exit, 0, result.stderr);
+  assert.equal(result.output.match(/Choose a command\./g)?.length, 2);
+  assertRestored(result);
+  assert.match(stripAnsi(result.output), /Exit: 0\n$/);
+});
+
+test("item 10 q at the first menu still exits 130", async (t) => {
+  const { run } = await fixture(t);
+  const result = await drive(run, [], [{ text: "Choose a command.", key: "q" }]);
+  assert.equal(result.exit, INTERRUPTED_EXIT, result.stderr);
+  assertRestored(result);
+});
+
+test("item 10 Check returns to the menu and the exit code is the last command's", async (t) => {
+  const { box, run } = await fixture(t);
+  assert.equal((await run(["install", "--all", "--apply"])).exit, 0);
+  replaceSource(box, { alpha: { version: "v1.1.0", files: { "a.txt": "new" } } });
+  const quitAfterCheck = await drive(run, ["--source", box.repo], [
+    { text: "Choose a command.", key: DOWN },
+    { text: "Choose a command.", key: ENTER },
+    { text: "enter back to menu · q quit", key: ENTER },
+    { text: "Choose a command.", key: "q" },
+  ]);
+  assert.equal(quitAfterCheck.exit, 1, quitAfterCheck.stderr);
+  assertRestored(quitAfterCheck);
+  assert.match(stripAnsi(quitAfterCheck.output), /Exit: 1\n$/);
+
+  const statusAfterCheck = await drive(run, ["--source", box.repo], [
+    { text: "Choose a command.", key: DOWN },
+    { text: "Choose a command.", key: ENTER },
+    { text: "enter back to menu · q quit", key: ENTER },
+    { text: "Choose a command.", key: ENTER },
+    { text: "enter back to menu · q quit", key: "q" },
+  ]);
+  assert.equal(statusAfterCheck.exit, 0, statusAfterCheck.stderr);
+  assert.match(stripAnsi(statusAfterCheck.output), /Exit: 0\n$/);
+});
+
+test("item 10 an unchanged Update chosen from the menu returns to the menu", async (t) => {
+  const { box, run } = await fixture(t);
+  assert.equal((await run(["install", "--all", "--apply"])).exit, 0);
+  const result = await drive(run, ["--source", box.repo], [
+    { text: "Choose a command.", key: DOWN },
+    { text: "Choose a command.", key: DOWN },
+    { text: "Choose a command.", key: ENTER },
+    { text: "Everything is up to date.", key: ENTER },
+    { text: "Choose a command.", key: "q" },
+  ]);
+  assert.equal(result.exit, 0, result.stderr);
+  assert.match(result.output, /enter back to menu · q quit/);
+  assertRestored(result);
+});
+
+test("item 10 an explicit Status and a failing Configure keep one command per run", async (t) => {
+  const { run } = await fixture(t);
+  const status = await drive(run, ["status"], []);
+  assert.equal(status.exit, 0, status.stderr);
+  assert.doesNotMatch(status.output, /Choose a command\.|back to menu/);
+  assertRestored(status);
+  const missing = await drive(run, ["configure", "missing"], []);
+  assert.equal(missing.exit, 2, missing.stderr);
+  assert.doesNotMatch(missing.output, /Choose a command\.|back to menu/);
+});
+
+test("item 10 a recoverable error offers the menu and the exit code is the last command's", async (t) => {
+  const { run } = await fixture(t);
+  const toConfigure = Array.from({ length: 6 }, () => ({ text: "Choose a command.", key: DOWN }));
+  const failedThenStatus = await drive(run, [], [
+    ...toConfigure,
+    { text: "Choose a command.", key: ENTER },
+    { text: "configure requires an installed skill.", key: ENTER },
+    { text: "Choose a command.", key: ENTER },
+    { text: "enter back to menu · q quit", key: "q" },
+  ]);
+  assert.equal(failedThenStatus.exit, 0, failedThenStatus.stderr);
+  assert.match(failedThenStatus.output, /Configure · Cannot continue/);
+  assertRestored(failedThenStatus);
+
+  const quitAtError = await drive(run, [], [
+    ...toConfigure,
+    { text: "Choose a command.", key: ENTER },
+    { text: "enter back to menu · q quit", key: "q" },
+  ]);
+  assert.equal(quitAtError.exit, 2, quitAtError.stderr);
+  assert.match(stripAnsi(quitAtError.output), /configure requires an installed skill\.[\s\S]*Exit: 2\n$/);
+
+  const quitAtMenu = await drive(run, [], [
+    ...toConfigure,
+    { text: "Choose a command.", key: ENTER },
+    { text: "enter back to menu · q quit", key: ENTER },
+    { text: "Choose a command.", key: "q" },
+  ]);
+  assert.equal(quitAtMenu.exit, 2, quitAtMenu.stderr);
 });
 
 test("apply and JSON on a TTY never enter the alternate screen", async (t) => {

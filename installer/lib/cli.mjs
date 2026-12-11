@@ -12,7 +12,7 @@ import { buildInstallPlan, buildRemovePlan, buildRestorePlan, fingerprint } from
 import { resolveExternalState, runBusyProbes } from "./probes.mjs";
 import { createPrompter, InvalidAnswerError } from "./prompt.mjs";
 import { runSandbox } from "./sandbox.mjs";
-import { BACK, createTuiPrompter } from "./tui-prompter.mjs";
+import { BACK, createTuiPrompter, QUIT } from "./tui-prompter.mjs";
 import { colorEnabled, createPalette, tuiSupported } from "./tui/color.mjs";
 import {
   emptyRecord, findRecordKey, readRecord, setAsideRecord, writeRecord,
@@ -60,6 +60,12 @@ const BOOLEAN_OPTIONS = new Map([
 class CliError extends Error {
   constructor(exit, message) {
     super(message);
+    this.exit = exit;
+  }
+}
+
+class MenuReturn {
+  constructor(exit) {
     this.exit = exit;
   }
 }
@@ -933,7 +939,7 @@ function statusDocument({ target, source, recordRead, scan }) {
   };
 }
 
-async function runStatus({ target, reporter, prompter }) {
+async function runStatus({ target, reporter, prompter, menuLoop = false }) {
   const recordRead = readRecord(target.skillsDir);
   if (!["absent", "ok"].includes(recordRead.status)) throw new CliError(3, recordRead.error ?? "Record cannot be read.");
   const record = usableRecord(recordRead);
@@ -942,6 +948,7 @@ async function runStatus({ target, reporter, prompter }) {
   reportInvalidSkills(source, reporter);
   const scan = scanTarget({ target: target.skillsDir, record, source });
   const status = statusDocument({ target, source, recordRead, scan });
+  if (menuLoop) return await prompter.reviewStatus(status) === QUIT ? 0 : new MenuReturn(0);
   if (prompter && !reporter.json) await prompter.showStatus(status);
   else reporter.status(status);
   return 0;
@@ -953,7 +960,7 @@ function readCommandRecord(target) {
   return usableRecord(recordRead);
 }
 
-async function runCheck({ flags, env, cwd, reporter, prompter }) {
+async function runCheck({ flags, env, cwd, reporter, prompter, menuLoop }) {
   validateCommandFlags({ command: "check", flags, interactive: false });
   const target = prepareReadTarget({ flags, env, cwd });
   const record = readCommandRecord(target);
@@ -968,9 +975,13 @@ async function runCheck({ flags, env, cwd, reporter, prompter }) {
     env,
     installerVersion: INSTALLER_VERSION,
   });
-  if (prompter?.showVersions && !reporter.json) await prompter.showVersions(renderVersions(comparison));
-  else reporter.check(comparison);
-  return comparison.skills.some((skill) => skill.changed) ? 1 : 0;
+  const exit = comparison.skills.some((skill) => skill.changed) ? 1 : 0;
+  if (!prompter?.showVersions || reporter.json) {
+    reporter.check(comparison);
+    return exit;
+  }
+  const answer = await prompter.showVersions(renderVersions(comparison), { backToMenu: menuLoop });
+  return menuLoop && answer !== QUIT ? new MenuReturn(exit) : exit;
 }
 
 async function runConfigure({ flags, env, cwd, reporter, prompter, interactive }) {
@@ -1093,7 +1104,7 @@ function emptyUpdatePlan({ context }) {
 }
 
 async function runWriteCommand(options) {
-  const { command, env, cwd, interactive, prompter, reporter } = options;
+  const { command, env, cwd, interactive, prompter, reporter, menuLoop } = options;
   let { flags } = options;
   let updateComparison = null;
   let updateComparisonDeferred = false;
@@ -1121,8 +1132,12 @@ async function runWriteCommand(options) {
       const tuiSummary = interactive && !reporter.json && prompter.showVersions;
       const names = changedNames(updateComparison);
       if (tuiSummary) {
-        const reviewed = await prompter.showVersions(renderVersions(updateComparison), { review: names.length > 0 });
+        const nothingToUpdate = names.length === 0;
+        const reviewed = await prompter.showVersions(renderVersions(updateComparison), {
+          review: !nothingToUpdate, backToMenu: menuLoop && nothingToUpdate,
+        });
         if (reviewed === BACK) return BACK;
+        if (menuLoop && nothingToUpdate && reviewed !== QUIT) return new MenuReturn(0);
       }
       flags = { ...flags, skill: names.join(","), all: false };
       if (names.length === 0) {
@@ -1275,6 +1290,28 @@ function printEnding(options) {
   printTuiEnding(options);
 }
 
+async function menuReturnAfterError({ error, menuLoop, prompter, signal }) {
+  if (!menuLoop || signal.aborted || !(error instanceof CliError)) throw error;
+  if (await prompter.showError(error.message) === QUIT) throw error;
+  return new MenuReturn(error.exit);
+}
+
+async function runCommand({ command, parsed, ...context }) {
+  const { env, cwd, reporter, prompter, interactive, menuLoop, signal } = context;
+  if (command === "check") return runCheck({ flags: parsed.flags, env, cwd, reporter, prompter, menuLoop });
+  if (command === "configure") {
+    return runConfigure({ flags: parsed.flags, env, cwd, reporter, prompter, interactive });
+  }
+  if (command === "status") {
+    if (parsed.flags.apply) throw new CliError(2, "status is read-only and does not accept --apply.");
+    const target = prepareReadTarget({ flags: parsed.flags, env, cwd });
+    return runStatus({ target, reporter, prompter, menuLoop });
+  }
+  const exit = await runWriteCommand({ command, flags: parsed.flags, ...context });
+  if (exit === BACK || exit instanceof MenuReturn) return exit;
+  return signal.aborted ? 130 : exit;
+}
+
 export async function main(argv = process.argv.slice(2), options = {}) {
   const {
     env = process.env, stdin = process.stdin, stdout = process.stdout, stderr = process.stderr,
@@ -1337,6 +1374,7 @@ export async function main(argv = process.argv.slice(2), options = {}) {
       });
     }
     let requestedCommand = parsed.command;
+    let lastExit = null;
     let showInitialStatus = requestedCommand === null && interactive && !prompter.isTui;
     while (true) {
       if (showInitialStatus) {
@@ -1344,7 +1382,11 @@ export async function main(argv = process.argv.slice(2), options = {}) {
         await runStatus({ target, reporter, prompter });
         showInitialStatus = false;
       }
-      const command = requestedCommand ?? (interactive ? await prompter.selectCommand() : "status");
+      const menuLoop = requestedCommand === null && Boolean(prompter?.isTui);
+      const command = requestedCommand ?? (interactive
+        ? await prompter.selectCommand({ quitValue: lastExit === null ? undefined : QUIT })
+        : "status");
+      if (command === QUIT) return finish(lastExit);
       prompter?.setContext({ command });
       if (command === "sandbox") {
         prompter?.close();
@@ -1353,31 +1395,26 @@ export async function main(argv = process.argv.slice(2), options = {}) {
           argv: [], env, io: { stdin, stdout, stderr }, installerPath: INSTALLER_PATH,
         }));
       }
-      if (command === "check") {
-        return finish(await runCheck({ flags: parsed.flags, env, cwd, reporter, prompter }));
+      let outcome;
+      try {
+        outcome = await runCommand({
+          command, parsed, env, cwd, reporter, prompter, interactive, menuLoop,
+          signal: controller.signal,
+          onOp,
+          onApplyStart: () => { applyStarted = true; },
+          onResult: (result) => {
+            skippedSkills = skippedSkillCount(result);
+          },
+        });
+      } catch (error) {
+        outcome = await menuReturnAfterError({ error, menuLoop, prompter, signal: controller.signal });
       }
-      if (command === "configure") {
-        const exit = await runConfigure({ flags: parsed.flags, env, cwd, reporter, prompter, interactive });
-        if (exit !== BACK) return finish(exit);
+      if (outcome instanceof MenuReturn) lastExit = outcome.exit;
+      if (outcome instanceof MenuReturn || outcome === BACK) {
         requestedCommand = null;
         continue;
       }
-      if (command === "status") {
-        if (parsed.flags.apply) throw new CliError(2, "status is read-only and does not accept --apply.");
-        const target = prepareReadTarget({ flags: parsed.flags, env, cwd });
-        return finish(await runStatus({ target, reporter, prompter }));
-      }
-      const exit = await runWriteCommand({
-        command, flags: parsed.flags, env, cwd, interactive, prompter, reporter,
-        signal: controller.signal,
-        onOp,
-        onApplyStart: () => { applyStarted = true; },
-        onResult: (result) => {
-          skippedSkills = skippedSkillCount(result);
-        },
-      });
-      if (exit !== BACK) return finish(controller.signal.aborted ? 130 : exit);
-      requestedCommand = null;
+      return finish(outcome);
     }
   } catch (error) {
     if (controller.signal.aborted) return finish(130);

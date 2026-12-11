@@ -55,6 +55,44 @@ test("an interactive session without a command opens the menu and runs status", 
   assert.match(result.stdout, /Target:/);
 });
 
+test("item 10 the numbered fallback ends after Status and Check with their own exit codes", async (t) => {
+  const { box, run } = await fixture(t);
+  const status = await run([], { answers: ["1"] });
+  assert.equal(status.exit, 0, status.stderr);
+  assert.equal(status.stdout.match(/Choose a command\./g)?.length, 1);
+
+  assert.equal((await run(["install", "--all", "--apply"])).exit, 0);
+  replaceSource(box, { alpha: { version: "v1.1.0", files: { "a.txt": "new" } } });
+  const check = await run(["--source", box.repo], { answers: ["2"] });
+  assert.equal(check.exit, 1, check.stderr);
+  assert.equal(check.stdout.match(/Choose a command\./g)?.length, 1);
+});
+
+test("item 10 the numbered fallback exits with the error code instead of returning to the menu", async (t) => {
+  const { run } = await fixture(t);
+  const result = await run([], { answers: ["7"] });
+  assert.equal(result.exit, 2, result.stderr);
+  assert.match(result.stderr, /configure requires an installed skill\./);
+  assert.equal(result.stdout.match(/Choose a command\./g)?.length, 1);
+});
+
+test("item 10 non-interactive and JSON commands never show a menu and keep their exit codes", async (t) => {
+  const { box, run } = await fixture(t);
+  assert.equal((await run(["install", "--all", "--apply"])).exit, 0);
+  replaceSource(box, { alpha: { version: "v1.1.0", files: { "a.txt": "new" } } });
+  const status = await run(["status"]);
+  assert.equal(status.exit, 0, status.stderr);
+  const check = await run(["check", "--source", box.repo]);
+  assert.equal(check.exit, 1, check.stderr);
+  const checkJson = await run(["check", "--source", box.repo, "--json"], { answers: [] });
+  assert.equal(checkJson.exit, 1, checkJson.stderr);
+  const configure = await run(["configure", "missing"]);
+  assert.equal(configure.exit, 2, configure.stderr);
+  for (const result of [status, check, checkJson, configure]) {
+    assert.doesNotMatch(result.stdout, /Choose a command|back to menu/);
+  }
+});
+
 test("an invalid menu answer is rejected and asked again", async (t) => {
   const { run } = await fixture(t);
   const result = await run([], { answers: ["9", "1"] });

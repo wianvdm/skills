@@ -8,6 +8,9 @@ import { joinContinuation, renderCommand, tokenize } from "./shell-command.mjs";
 
 const WINDOW_MS = 30;
 const AFTER_WINDOW_MS = 60;
+const TEST_TERMINAL = "xterm-256color";
+
+process.env.TERM = TEST_TERMINAL;
 
 function makePrompter(t, options = {}) {
   const stdin = new PassThrough();

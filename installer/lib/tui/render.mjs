@@ -1,7 +1,7 @@
 const ANSI_PATTERN = /\x1b\[[0-?]*[ -/]*[@-~]/g;
 const ELLIPSIS = "...";
 const COLUMN_GAP = "  ";
-const PAYLOAD_OVERFLOW_ROWS = 2;
+const SINGLE_PAGE_STEP = 1;
 
 function characterWidth(character) {
   const point = character.codePointAt(0);
@@ -76,7 +76,7 @@ function wrapText(text, width) {
 
 function contentLine(line) {
   if (typeof line === "string") return { text: line, tone: null };
-  return { text: line.text, tone: line.tone ?? null, command: line.command === true };
+  return { text: line.text, tone: line.tone ?? null, command: line.command === true, wrap: line.wrap === true };
 }
 
 function headerLines(header) {
@@ -238,26 +238,53 @@ function clipExtraLines(deferred, payload, available) {
   return { deferred: visibleDeferred, payload: [marker, ...visiblePayload] };
 }
 
-function payloadMaxStart(lineCount, available) {
-  if (lineCount <= available || available <= 0) return 0;
-  if (available < 3) return lineCount - available;
-  return lineCount - available + 1;
+function commandBlocks(lines) {
+  const blocks = [];
+  let index = 0;
+  while (index < lines.length) {
+    if (lines[index].command || !lines[index + 1]?.command) {
+      index += 1;
+      continue;
+    }
+    let end = index + 1;
+    while (lines[end]?.command) end += 1;
+    blocks.push({ start: index, end });
+    index = end;
+  }
+  return blocks;
 }
 
-function payloadWindow(lines, available, cursor) {
+function pageEnd(blocks, start, limit) {
+  const split = blocks.find((block) => block.start > start && block.start < limit && block.end > limit);
+  return split ? split.start : limit;
+}
+
+function payloadPages(lines, available) {
+  if (lines.length <= available || available <= 0) return [{ start: 0, end: lines.length }];
+  if (available < 3) return Array.from({ length: lines.length - available + 1 }, (_, start) => ({ start, end: start + available }));
+  const blocks = commandBlocks(lines);
+  const roomAt = (start) => available - (start > 0 ? 1 : 0);
+  const pages = [];
+  let start = 0;
+  while (lines.length - start > roomAt(start)) {
+    const end = pageEnd(blocks, start, start + roomAt(start) - 1);
+    pages.push({ start, end });
+    start = end;
+  }
+  pages.push({ start, end: lines.length });
+  return pages;
+}
+
+function payloadWindow(lines, available, pageIndex) {
   if (lines.length <= available) return lines;
   if (available <= 0) return [];
-  const maxStart = payloadMaxStart(lines.length, available);
-  const start = Math.min(cursor, maxStart);
-  if (available < 3) return lines.slice(start, start + available);
-  const above = start > 0;
-  const below = start < maxStart;
-  const count = available - Number(above) - Number(below);
-  const end = start + count;
+  const pages = payloadPages(lines, available);
+  const { start, end } = pages[Math.min(Math.max(0, pageIndex), pages.length - 1)];
+  if (available < 3) return lines.slice(start, end);
   return [
-    ...(above ? [moreLine(start)] : []),
+    ...(start > 0 ? [moreLine(start)] : []),
     ...lines.slice(start, end),
-    ...(below ? [moreLine(lines.length - end)] : []),
+    ...(end < lines.length ? [moreLine(lines.length - end)] : []),
   ];
 }
 
@@ -292,8 +319,7 @@ function scrollPayloadLayout({ header, state, deferredLines, columns, rows }) {
 export function payloadScrollMetrics({ screen, header, deferredLines = [], columns, rows }) {
   const state = { screen, cursor: 0, checked: [], applyToRemaining: false, error: null };
   const { payload, availablePayload } = scrollPayloadLayout({ header, state, deferredLines, columns, rows });
-  const pageSize = Math.max(1, Math.min(availablePayload, availablePayload - PAYLOAD_OVERFLOW_ROWS));
-  return { pageSize, maxStart: payloadMaxStart(payload.length, availablePayload) };
+  return { pageSize: SINGLE_PAGE_STEP, maxStart: payloadPages(payload, availablePayload).length - 1 };
 }
 
 export function renderFrame({ header, state, deferredLines = [], columns, rows, palette }) {
@@ -330,7 +356,9 @@ export function renderFrame({ header, state, deferredLines = [], columns, rows, 
 export function renderOutput({ header, lines, columns, rows, palette }) {
   const heading = headerLines(header);
   const available = Math.max(0, rows - heading.length);
-  const body = lines.slice(-available).map(contentLine);
+  const body = lines.map(contentLine)
+    .flatMap((line) => line.wrap ? wrappedNoticeLine(line, columns) : [line])
+    .slice(-available);
   return [...heading, ...body].slice(0, rows).map((line) => styledLine(line, columns, palette));
 }
 

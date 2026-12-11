@@ -162,6 +162,11 @@ function resultLines(result, plan, externalChanged) {
   return [...rows, ...remainder.split("\n")];
 }
 
+function wrappedResultLine(line) {
+  if (typeof line === "string") return { text: line, tone: null, wrap: true };
+  return { ...line, wrap: true };
+}
+
 function fileCounts(skill) {
   const counts = [];
   const created = skill.ops.filter((operation) => operation.op === "create").length;
@@ -380,7 +385,7 @@ export function createTuiPrompter({ stdin, stdout, env, signal, onInterrupt }) {
   }
 
   function showResult(result, plan = null, { externalChanged = false } = {}) {
-    const lines = resultLines(result, plan, externalChanged);
+    const lines = resultLines(result, plan, externalChanged).map(wrappedResultLine);
     const hasApplyResult = result && (result.results?.length > 0 || result.removed !== undefined);
     const outputHeader = hasApplyResult ? activityHeader("Done") : flowHeader(null);
     return terminal.print(lines, outputHeader);

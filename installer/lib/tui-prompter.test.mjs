@@ -507,3 +507,57 @@ test("P5 setup lists Run and Undo before the sandbox environment lines", async (
   await press(stdin, "\r");
   assert.equal(await answer, "skip");
 });
+
+test("P6 Done screen wraps Next items at 60 columns and the exit summary stays unwrapped", async (t) => {
+  const { stdout, prompter, text } = fixture(t);
+  stdout.columns = 60;
+  stdout.rows = 24;
+  prompter.setContext({ command: "install" });
+  await prompter.showResult({
+    results: [{ name: "council", status: "applied" }],
+    notices: [
+      "Restart Claude Code to load skill changes.",
+      "council: copy assets/preset.example.md to presets/<name>.md",
+    ],
+    exit: 0,
+  });
+  const frame = text().split("\x1b[H\x1b[2J").at(-1);
+  assert.match(frame, /Optional: council has a preset example\. Choose\n\s+Configure to copy it\./);
+  assert.doesNotMatch(frame, /\.\.\./);
+  for (const line of frame.split("\n")) assert.ok(line.length <= 60, line);
+  assert.ok(prompter.summary().some((line) => (line.text ?? line).includes("Choose Configure to copy it.")));
+});
+
+test("P7 setup Undo block shows whole in one viewport at 60x24", async (t) => {
+  const { stdin, stdout, prompter, text } = fixture(t, {
+    SKILLS_SANDBOX_ROOT: "C:/tmp/skills-sandbox-deadbeef",
+    CLAUDE_CONFIG_DIR: "C:/tmp/skills-sandbox-deadbeef/claude",
+  });
+  stdout.columns = 60;
+  stdout.rows = 24;
+  prompter.setContext({ command: "install" });
+  const longPath = `C:/tmp/${"overflow-".repeat(26)}mcp.mjs`;
+  const answer = prompter.ask({
+    skill: "alpha",
+    step: { id: "register" },
+    setupIndex: 1,
+    setupCount: 1,
+    state: "absent",
+    detail: "Registration is missing.",
+    commands: [displayCommand(`claude mcp add orchestrate -- node '${longPath}' --harness claude-code`)],
+    undo: [displayCommand("claude mcp remove orchestrate -s user ; claude mcp remove orchestrate -s project ; claude mcp remove orchestrate -s local")],
+  });
+  const frames = [];
+  for (let index = 0; index < 6; index += 1) {
+    await press(stdin, "\x1b[6~");
+    frames.push(text().split("\x1b[H\x1b[2J").at(-1));
+  }
+  const undoFrames = frames.filter((frame) => frame.includes("  Undo:") || frame.includes("Env:CLAUDE_CONFIG_DIR"));
+  assert.ok(undoFrames.length > 0);
+  for (const frame of undoFrames) {
+    assert.ok(frame.includes("  Undo:") && frame.includes("Env:CLAUDE_CONFIG_DIR"), frame);
+  }
+  await press(stdin, "\x1b[B");
+  await press(stdin, "\r");
+  assert.equal(await answer, "skip");
+});

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { createPalette } from "./color.mjs";
 import { KEY } from "./keys.mjs";
 import { initialState, reduce } from "./reducer.mjs";
-import { noticeLineCount, renderFrame, renderOutput, renderTable, stripAnsi, visibleWidth } from "./render.mjs";
+import { noticeLineCount, payloadScrollMetrics, renderFrame, renderOutput, renderTable, stripAnsi, visibleWidth } from "./render.mjs";
 
 const palette = createPalette(false);
 const header = {
@@ -317,4 +317,89 @@ test("R2 a wrapped notice scrolls to its last wrapped line at small rows", () =>
   }
   assert.ok(seen.has("the save option."), [...seen].join("|"));
   assert.ok(seen.has("! commit was not"), [...seen].join("|"));
+});
+
+const NEXT_ITEM = "  2. Optional: council has a preset example. Choose Configure to copy it.";
+
+test("P6 wrap-marked output lines wrap at the terminal width and keep their indent", () => {
+  const lines = renderOutput({
+    header,
+    lines: [{ text: NEXT_ITEM, tone: null, wrap: true }],
+    columns: 60,
+    rows: 24,
+    palette,
+  }).slice(2);
+  assert.ok(lines.length > 1, lines.join("|"));
+  for (const line of lines) {
+    assert.ok(visibleWidth(line) <= 60, line);
+    assert.ok(line.startsWith("  "), line);
+    assert.ok(!line.includes("..."), line);
+  }
+  assert.equal(lines.map((line) => line.trim()).join(" "), NEXT_ITEM.trim());
+});
+
+test("P6 output lines without the wrap mark still truncate", () => {
+  const lines = renderOutput({ header, lines: [NEXT_ITEM], columns: 60, rows: 24, palette }).slice(2);
+  assert.equal(lines.length, 1);
+  assert.ok(lines[0].endsWith("..."), lines[0]);
+});
+
+function setupScreen() {
+  const commandLines = (label, count) => [
+    `  ${label}:`,
+    ...Array.from({ length: count }, (_, index) => ({ text: `${label.toLowerCase()} command part ${index + 1}`, command: true })),
+  ];
+  return {
+    kind: "select",
+    title: "Setup",
+    prompt: "External setup is absent.",
+    lines: [
+      "Registration is missing.",
+      "Run this in another terminal.",
+      ...commandLines("Run", 4),
+      ...commandLines("Undo", 6),
+      "Sandbox C:/tmp: set the matching environment lines.",
+      "PowerShell:",
+      ...Array.from({ length: 12 }, (_, index) => `powershell line ${index + 1}`),
+    ],
+    options: [
+      { value: "recheck", label: "I ran it, check again" },
+      { value: "skip", label: "Skip for now", detail: "asked again next run" },
+    ],
+    scrollPayload: true,
+    back: false,
+  };
+}
+
+function scrollFrames(screen, overrides) {
+  const { maxStart } = payloadScrollMetrics({ screen, header, ...overrides });
+  const frames = [];
+  let state = initialState({ ...screen, payloadPageSize: 1, payloadMaxStart: maxStart });
+  for (let index = 0; index <= maxStart + 1; index += 1) {
+    frames.push(frame(screen, state, overrides));
+    state = reduce(state, KEY.PAGE_DOWN);
+  }
+  return frames;
+}
+
+test("P7 scrolling keeps the Undo block whole in one viewport and reaches the last line", () => {
+  const screen = setupScreen();
+  const frames = scrollFrames(screen, { columns: 60, rows: 18 });
+  const undoLines = ["  Undo:", ...Array.from({ length: 6 }, (_, index) => `undo command part ${index + 1}`)];
+  assert.ok(frames.some((lines) => undoLines.every((line) => lines.includes(line))), frames.map((lines) => lines.join("\n")).join("\n---\n"));
+  const seen = new Set(frames.flat());
+  for (const line of screen.lines.map((entry) => entry.text ?? entry).filter(Boolean)) assert.ok(seen.has(line), line);
+  for (const lines of frames) assert.ok(lines.length <= 18, lines.join("\n"));
+});
+
+test("P7 no viewport starts or ends inside the Run or Undo block", () => {
+  const frames = scrollFrames(setupScreen(), { columns: 60, rows: 18 });
+  for (const lines of frames) {
+    const payload = lines.filter((line) => /command part|^  (Run|Undo):$/.test(line));
+    for (const label of ["Run", "Undo"]) {
+      const present = payload.filter((line) => line === `  ${label}:` || line.startsWith(`${label.toLowerCase()} command part`));
+      if (present.length === 0) continue;
+      assert.equal(present.length, label === "Run" ? 5 : 7, lines.join("\n"));
+    }
+  }
 });

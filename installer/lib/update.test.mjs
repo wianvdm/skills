@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
@@ -66,4 +67,38 @@ test("an unchanged local source produces no changed names or installer notice", 
   });
   assert.deepEqual(changedNames(comparison), []);
   assert.equal(installerNotice(comparison), null);
+});
+
+test("a local source skill with source errors is unavailable with its errors as the reason", (t) => {
+  const { box, record } = fixture(t);
+  fs.rmSync(path.join(box.repo, "installer", "skills", "alpha.json"));
+  const comparison = compareVersions({
+    target: box.target,
+    names: managedNames({ record }),
+    record,
+    sourcePath: box.repo,
+    env: box.env,
+    installerVersion: "1.2.0",
+  });
+  const alpha = comparison.skills.find((skill) => skill.name === "alpha");
+  assert.equal(alpha.status, "unavailable");
+  assert.equal(alpha.changed, false);
+  assert.match(alpha.reason, /alpha\.json: missing manifest.*; skipped\.$/);
+  assert.deepEqual(changedNames(comparison), []);
+});
+
+test("a source version lower than the installed one is marked as a downgrade and still changed", (t) => {
+  const { box, record } = fixture(t);
+  record.skills.alpha.version = "v1.2.0";
+  const comparison = compareVersions({
+    target: box.target,
+    names: managedNames({ record }),
+    record,
+    sourcePath: box.repo,
+    env: box.env,
+    installerVersion: "1.2.0",
+  });
+  const [alpha, beta] = comparison.skills;
+  assert.deepEqual(alpha, { name: "alpha", installed: "v1.2.0", available: "v1.1.0", changed: true, status: "downgrade" });
+  assert.equal(beta.status, undefined);
 });

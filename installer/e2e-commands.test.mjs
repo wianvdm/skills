@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
@@ -336,4 +337,83 @@ test("an up-to-date update plan says everything is up to date and --json keeps i
   assert.deepEqual(installPlan.skills.map((skill) => [skill.action, skill.state, skill.reason]), [
     ["none", "clean", "up to date"], ["none", "clean", "up to date"],
   ]);
+});
+
+function lowerAlpha(box) {
+  makeSourceRepo(box.repo, { alpha: { version: "v0.9.0", files: { "a.txt": "alpha lower" } } });
+}
+
+test("update and check skip a lower-version skill whose source manifest is missing and exit 0", (t) => {
+  const box = fixture(t);
+  lowerAlpha(box);
+  fs.rmSync(path.join(box.repo, "installer", "skills", "alpha.json"));
+  commit(box, "lower alpha without manifest");
+
+  for (const command of ["check", "update"]) {
+    const result = run(box, [command, "--source", box.repo, "--json"]);
+    assert.equal(result.status, 0, result.stderr);
+    const alpha = result.json().skills.find((skill) => skill.name === "alpha");
+    assert.equal(alpha.changed, false);
+    assert.equal(alpha.status, "unavailable");
+    assert.match(alpha.reason, /alpha\.json: missing manifest.*skipped\.$/);
+  }
+  const human = run(box, ["update", "--source", box.repo]);
+  assert.equal(human.status, 0, human.stderr);
+  assert.match(human.stdout, /alpha: unavailable · .*missing manifest/);
+});
+
+test("update skips a remote lower-version skill without a manifest and still plans the other changes", (t) => {
+  const box = fixture(t);
+  lowerAlpha(box);
+  makeSourceRepo(box.repo, { beta: { version: "v2.1.0", files: { "b.txt": "beta new", "details/beta.txt": "beta detail new" } } });
+  fs.rmSync(path.join(box.repo, "installer", "skills", "alpha.json"));
+  commit(box, "lower alpha without manifest and change beta");
+  push(box);
+
+  for (const command of ["check", "update"]) {
+    const result = run(box, [command, "--remote", box.url, "--json"]);
+    assert.equal(result.status, 1, result.stderr);
+    const alpha = result.json().skills.find((skill) => skill.name === "alpha");
+    assert.equal(alpha.status, "unavailable");
+    assert.match(alpha.reason, /missing manifest/);
+    if (command === "update") assert.deepEqual(result.json().plan.skills.map((skill) => skill.name), ["beta"]);
+  }
+});
+
+test("update skips a remote skill whose manifest fails schema validation and still plans the other changes", (t) => {
+  const box = fixture(t);
+  makeSourceRepo(box.repo, {
+    alpha: { version: "v1.5.0", files: { "a.txt": "alpha newer" }, manifest: { schema: 2, bogusKey: 1 } },
+    beta: { version: "v2.1.0", files: { "b.txt": "beta new", "details/beta.txt": "beta detail new" } },
+  });
+  commit(box, "alpha with invalid manifest and change beta");
+  push(box);
+
+  for (const command of ["check", "update"]) {
+    const result = run(box, [command, "--remote", box.url, "--json"]);
+    assert.equal(result.status, 1, result.stderr);
+    const alpha = result.json().skills.find((skill) => skill.name === "alpha");
+    assert.equal(alpha.status, "unavailable");
+    assert.equal(alpha.changed, false);
+    assert.match(alpha.reason, /bogusKey/);
+    if (command === "update") assert.deepEqual(result.json().plan.skills.map((skill) => skill.name), ["beta"]);
+  }
+});
+
+test("install of an explicitly selected invalid skill exits 2 and names --skill", (t) => {
+  const box = makeSandbox("installer-commands-invalid-");
+  t.after(box.cleanup);
+  copyInstaller(box.repo);
+  makeSourceRepo(box.repo, initialSkills());
+  git(box, ["init", "-b", "main"]);
+  git(box, ["config", "user.name", "Installer Test"]);
+  git(box, ["config", "user.email", "installer@example.test"]);
+  commit(box, "initial");
+  git(box, ["rm", "installer/skills/alpha.json"]);
+  commit(box, "drop alpha manifest");
+
+  const result = run(box, ["install", "--skill", "alpha", "--json"]);
+  assert.equal(result.status, 2);
+  const skill = result.json().plan.skills.find((entry) => entry.name === "alpha");
+  assert.equal(skill.needs.flag, "--skill");
 });

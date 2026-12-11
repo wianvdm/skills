@@ -201,7 +201,7 @@ function planInstallSkill(context) {
     skill.reason = "invalid source";
     skill.notices.push(`skipped invalid skill: ${name}`, ...(sourceSkill?.errors ?? []));
     if (selected.explicit) {
-      gate(skill, { exit: 2, flag: null, question: "Repair the source skill before installing", reason: "invalid source" });
+      gate(skill, { exit: 2, flag: "--skill", question: "Repair the source skill before installing", reason: "invalid source" });
     }
     return skill;
   }

@@ -2,7 +2,9 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { materialiseSkills, remoteVersions } from "./remote.mjs";
+import { validateSetup } from "./setup-schema.mjs";
 import { loadSource } from "./source.mjs";
+import { classifyVersion } from "./version.mjs";
 
 export const DEFAULT_REMOTE_URL = "https://github.com/wianvdm/skills.git";
 const DEFAULT_INSTALLER_VERSION = null;
@@ -53,11 +55,37 @@ function localVersions({ sourcePath, names }) {
     commit: source.commit,
     installerVersion: localInstallerVersion(root),
     localSource: source,
-    skills: names.map((name) => ({
-      name,
-      version: findSourceSkill(source, name)?.version ?? null,
-      manifest: findSourceSkill(source, name)?.setup ?? null,
-    })),
+    skills: names.map((name) => {
+      const skill = findSourceSkill(source, name);
+      return {
+        name,
+        version: skill?.version ?? null,
+        manifest: skill?.setup ?? null,
+        error: skill?.errors.length ? skill.errors.join("; ") : null,
+      };
+    }),
+  };
+}
+
+function manifestError(available) {
+  if (available.version === null) return null;
+  const manifestPath = `installer/skills/${available.name}.json`;
+  if (available.manifest === null) return `${manifestPath}: missing manifest`;
+  const problems = validateSetup(available.manifest);
+  return problems.length ? `invalid ${manifestPath}: ${problems.join("; ")}` : null;
+}
+
+function unavailableSkill({ name, installed, error }) {
+  return {
+    name,
+    installed,
+    available: null,
+    changed: false,
+    status: "unavailable",
+    reason: error
+      ? `${error}; skipped.`
+      : "No version is available from the selected source; skipped.",
+    error,
   };
 }
 
@@ -65,25 +93,12 @@ function comparisonSkills({ record, versions }) {
   return versions.map((available) => {
     const name = recordKey(record, available.name) ?? available.name;
     const installed = record.skills[name]?.version ?? null;
-    if (available.version === null) {
-      return {
-        name,
-        installed,
-        available: null,
-        changed: false,
-        status: "unavailable",
-        reason: available.error
-          ? `${available.error}; skipped.`
-          : "No version is available from the selected source; skipped.",
-        error: available.error ?? null,
-      };
-    }
-    return {
-      name,
-      installed,
-      available: available.version,
-      changed: installed !== available.version,
-    };
+    const error = available.error ?? manifestError(available);
+    if (available.version === null || error) return unavailableSkill({ name, installed, error });
+    const changed = installed !== available.version;
+    const skill = { name, installed, available: available.version, changed };
+    if (changed && classifyVersion({ installed, source: available.version }) === "downgrade") skill.status = "downgrade";
+    return skill;
   });
 }
 
@@ -138,7 +153,13 @@ export function sourceForUpdate({ target, comparison, env = process.env }) {
     names,
     env,
   });
-  return loadSource({ repoRoot });
+  const source = loadSource({ repoRoot });
+  comparison.skills = comparison.skills.map((row) => {
+    const invalid = row.changed ? findSourceSkill(source, row.name) : null;
+    if (!invalid?.errors.length) return row;
+    return unavailableSkill({ name: row.name, installed: row.installed, error: invalid.errors.join("; ") });
+  });
+  return source;
 }
 
 export function installerNotice(comparison) {

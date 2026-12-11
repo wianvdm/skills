@@ -129,6 +129,30 @@ test("re-asking after stale input repeats the full prompt", async (t) => {
   assert.equal(output.match(/Continue\?/g)?.length, 2);
 });
 
+for (const [answer, expected, fallback] of [
+  ["1", true, "yes"],
+  ["2", false, "no"],
+  ["y", true],
+  ["n", false],
+]) {
+  test(`confirm accepts ${answer} as ${expected ? "yes" : "no"}`, async (t) => {
+    const { stdin, stdout, prompter } = makePrompter(t, { staleInputWindowMs: 0 });
+    const output = capture(stdout);
+    queueAnswers(stdin, stdout, fallback === undefined ? [answer] : [answer, fallback]);
+    assert.equal(await prompter.confirm("Continue?"), expected);
+    assert.doesNotMatch(output(), /Invalid answer/);
+  });
+}
+
+test("confirm error lists numeric and textual answers", async (t) => {
+  const { stdin, stdout, prompter } = makePrompter(t, { staleInputWindowMs: 0 });
+  const output = capture(stdout);
+  const pending = queueAnswers(stdin, stdout, ["3", "yes"]);
+  assert.equal(await prompter.confirm("Continue?"), true);
+  assert.deepEqual(pending, []);
+  assert.ok(output().includes('Invalid answer "3": enter 1, 2, y, yes, n, or no.\n'), output());
+});
+
 test("out-of-range, text, and empty answers print an error and re-ask", async (t) => {
   const { stdin, stdout, prompter } = makePrompter(t, { staleInputWindowMs: 0 });
   const output = capture(stdout);
@@ -138,7 +162,7 @@ test("out-of-range, text, and empty answers print an error and re-ask", async (t
   assert.deepEqual(await prompter.selectSkills(["alpha", "beta"]), { all: false, names: ["beta"] });
   assert.deepEqual(pending, []);
   assert.match(output(), /Invalid answer "4": enter a number from 1 to 3\./);
-  assert.match(output(), /Invalid answer "text": enter y, yes, n, or no\./);
+  assert.match(output(), /Invalid answer "text": enter 1, 2, y, yes, n, or no\./);
   assert.match(output(), /Invalid answer "": enter comma-separated numbers from 1 to 2, or a for all\./);
   assert.equal(output().match(/  2\) two/g)?.length, 2);
 });

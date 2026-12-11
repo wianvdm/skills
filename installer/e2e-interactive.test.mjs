@@ -314,6 +314,22 @@ test("interactive confirmation prints one result without a plan exit or repeated
   assert.equal(confirmed.match(/^Exit:/gm)?.length, 1);
 });
 
+test("numbered fallback confirmation accepts 1", async (t) => {
+  const { box, run } = await fixture(t);
+  const result = await run(["install", "--all"], { answers: ["1"] });
+  assert.equal(result.exit, 0, result.stderr);
+  assert.match(result.stdout, /alpha: applied/);
+  assert.equal(read(box.target, "alpha/a.txt"), "a");
+});
+
+test("numbered fallback confirmation rejects 3 and accepts 2", async (t) => {
+  const { box, run } = await fixture(t);
+  const result = await run(["install", "--all"], { answers: ["3", "2"] });
+  assert.equal(result.exit, 1, result.stderr);
+  assert.match(result.stdout, /Invalid answer "3": enter 1, 2, y, yes, n, or no\./);
+  assert.equal(fs.existsSync(path.join(box.target, "alpha")), false);
+});
+
 test("an all-leave interactive plan reports nothing to apply without confirmation", async (t) => {
   const { box, run } = await fixture(t);
   write(box.target, "alpha/a.txt", "mine");

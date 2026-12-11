@@ -7,7 +7,7 @@ import { currentShellCommands, wrapCommand } from "./shell-command.mjs";
 import { COMMAND_OPTIONS } from "./tui-prompter.mjs";
 
 const DEFAULT_STALE_INPUT_WINDOW_MS = 40;
-const CONFIRM_ALLOWED = "enter y, yes, n, or no";
+const CONFIRM_ALLOWED = "enter 1, 2, y, yes, n, or no";
 const INVALID = Symbol("invalid");
 export const MAX_ATTEMPTS = 3;
 
@@ -79,8 +79,8 @@ function parseChoice(raw, count) {
 
 function parseConfirmation(raw) {
   const answer = raw.trim().toLowerCase();
-  if (answer === "y" || answer === "yes") return true;
-  if (answer === "n" || answer === "no") return false;
+  if (answer === "1" || answer === "y" || answer === "yes") return true;
+  if (answer === "2" || answer === "n" || answer === "no") return false;
   return INVALID;
 }
 

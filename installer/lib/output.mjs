@@ -185,6 +185,10 @@ Exit codes: 0 done, 1 work left (skipped or waiting), 2 decision or flag require
 `;
 }
 
+function downgradeMark(skill) {
+  return skill.status === "downgrade" ? " [downgrade]" : "";
+}
+
 export function renderVersions(report) {
   const lines = [];
   const notice = installerNotice(report);
@@ -194,7 +198,7 @@ export function renderVersions(report) {
     installed: skill.installed ?? "none",
     available: skill.status === "unavailable"
       ? `unavailable · ${skill.reason}`
-      : skill.changed ? skill.available : "up to date",
+      : skill.changed ? `${skill.available}${downgradeMark(skill)}` : "up to date",
   }));
   lines.push(...renderTable({
     columns: [
@@ -218,7 +222,7 @@ export function renderComparison(report) {
   for (const skill of report.skills) {
     if (skill.status === "unavailable") lines.push(`${skill.name}: unavailable · ${skill.reason}`);
     else if (!skill.changed) lines.push(`${skill.name}: up to date (${skill.installed ?? "none"})`);
-    else lines.push(`${skill.name}: ${skill.installed ?? "none"} -> ${skill.available}`);
+    else lines.push(`${skill.name}: ${skill.installed ?? "none"} -> ${skill.available}${downgradeMark(skill)}`);
   }
   return `${lines.join("\n")}\n`;
 }
@@ -297,10 +301,14 @@ export function resultVersion(item, plan) {
   return ` · ${skill.version.from ?? "none"} -> ${skill.version.to ?? "none"}`;
 }
 
-function nextNotice(notice) {
+export const chooseConfigureHint = () => "Choose Configure";
+export const cliConfigureHint = (skill) => `Run \`skills configure ${skill}\``;
+
+function nextNotice(notice, configureHint) {
   if (notice === RESTART_NOTICE) return RESTART_NOTICE;
   const preset = notice.match(/^([^:]+): copy assets\/preset\.example\.md to presets\/<name>\.md$/);
-  return preset ? `Optional: ${preset[1]} has a preset example. Choose Configure to copy it.` : null;
+  if (!preset) return null;
+  return `Optional: ${preset[1]} has a preset example. ${configureHint(preset[1])} to copy it.`;
 }
 
 function restartFirst(next) {
@@ -319,6 +327,7 @@ export function renderResult(result, {
   plan = null,
   includeExit = true,
   externalChanged = false,
+  configureHint = chooseConfigureHint,
 } = {}) {
   if (!result) return "Cancelled. Nothing was changed.\n";
   const lines = [];
@@ -331,7 +340,7 @@ export function renderResult(result, {
   const next = [];
   for (const notice of result.notices ?? []) {
     if (notice === RECONNECT_NOTICE && !externalChanged) continue;
-    const nextLine = nextNotice(notice);
+    const nextLine = nextNotice(notice, configureHint);
     if (nextLine) next.push(nextLine);
     else lines.push(notice);
   }

@@ -189,3 +189,52 @@ test("protected and keep paths survive an update and preset hints are reported",
   assert.equal(read(box.target, "alpha/assets/support-email.md"), "kept");
   assert.doesNotMatch(updated.json().result.notices.join("\n"), /copy assets\/preset.example.md/);
 });
+
+test("non-TTY write commands print exactly one Exit line equal to the process exit code", async (t) => {
+  const { run } = await fixture(t, { alpha: alpha() });
+  const installDry = await run(["install", "--skill", "alpha"]);
+  assert.equal(installDry.stdout.match(/^Exit:/gm)?.length, 1, installDry.stdout);
+  assert.match(installDry.stdout, new RegExp(`Exit: ${installDry.exit}\\n$`));
+
+  const installed = await run(["install", "--skill", "alpha", "--apply"]);
+  assert.equal(installed.stdout.match(/^Exit:/gm)?.length, 1, installed.stdout);
+  assert.match(installed.stdout, new RegExp(`Exit: ${installed.exit}\\n$`));
+
+  const removeDry = await run(["remove", "--skill", "alpha"]);
+  assert.equal(removeDry.stdout.match(/^Exit:/gm)?.length, 1, removeDry.stdout);
+  assert.match(removeDry.stdout, new RegExp(`Exit: ${removeDry.exit}\\n$`));
+
+  const removed = await run(["remove", "--skill", "alpha", "--apply"]);
+  assert.equal(removed.exit, 0, removed.stderr);
+  assert.equal(removed.stdout.match(/^Exit:/gm)?.length, 1, removed.stdout);
+  assert.match(removed.stdout, /Exit: 0\n$/);
+});
+
+test("non-TTY Next output names the configure command, not a menu item", async (t) => {
+  const { run } = await fixture(t, { alpha: alpha({ "a.txt": "a", "assets/preset.example.md": "preset\n" }) });
+  const installed = await run(["install", "--skill", "alpha", "--apply"]);
+  assert.match(installed.stdout, /Optional: alpha has a preset example\. Run `skills configure alpha` to copy it\./);
+  assert.doesNotMatch(installed.stdout, /Choose Configure/);
+});
+
+test("non-TTY CliError paths print one Exit line, and --json prints none", async (t) => {
+  const { run } = await fixture(t, { alpha: alpha() });
+  const missing = await run(["remove"]);
+  assert.equal(missing.exit, 2);
+  assert.equal(missing.stdout, "Exit: 2\n");
+  const both = await run(["install", "--skill", "alpha", "--all"]);
+  assert.equal(both.exit, 2);
+  assert.equal(both.stdout, "Exit: 2\n");
+  const json = await run(["remove", "--json"]);
+  assert.equal(json.exit, 2);
+  assert.doesNotMatch(json.stdout, /Exit:/);
+});
+
+test("check against an older source marks [downgrade] and exits 0", async (t) => {
+  const { box, run } = await fixture(t, { alpha: alpha({ "a.txt": "a" }, "v2.0.0") });
+  assert.equal((await run(["install", "--all", "--apply"])).exit, 0);
+  replaceSource(box, { alpha: alpha({ "a.txt": "a" }, "v1.0.0") });
+  const check = await run(["check", "--source", box.repo]);
+  assert.match(check.stdout, /alpha: v2\.0\.0 -> v1\.0\.0 \[downgrade\]/);
+  assert.equal(check.exit, 0, check.stdout);
+});

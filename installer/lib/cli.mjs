@@ -25,7 +25,7 @@ import {
   changedNames, compareVersions, comparisonDocument, DEFAULT_REMOTE_URL, managedNames, sourceForUpdate,
 } from "./update.mjs";
 import {
-  helpText, KEPT_COPY_NOTE, plural, questionText, QUIT_MESSAGE, reasonText, renderComparison, renderPlan, renderResult,
+  cliConfigureHint, helpText, KEPT_COPY_NOTE, plural, questionText, QUIT_MESSAGE, reasonText, renderComparison, renderPlan, renderResult,
   renderStatus, renderVersions, savedCopiesText, skippedSkillCount, STOPPED_MESSAGE, writeJson, YOURS_NOTE,
 } from "./output.mjs";
 import {
@@ -204,14 +204,14 @@ function createReporter({ stdout, stderr, json, env }) {
       if (json) writeJson(stdout, document);
       else if (document.created) stdout.write(`${document.preset}\n`);
     },
-    plan(plan, result = null, { includePlan = true, externalChanged = false } = {}) {
+    plan(plan, result = null, { includePlan = true, externalChanged = false, configureHint } = {}) {
       if (json) {
         writeJson(stdout, { ...(update ?? {}), plan, result });
         return;
       }
       if (update) stdout.write(renderComparison(update));
-      if (includePlan) stdout.write(renderPlan(plan));
-      if (result) stdout.write(renderResult(result, { columns: stdout.isTTY ? stdout.columns : null, plan, externalChanged }));
+      if (includePlan) stdout.write(renderPlan(plan, { includeExit: !result }));
+      if (result) stdout.write(renderResult(result, { columns: stdout.isTTY ? stdout.columns : null, plan, externalChanged, configureHint }));
     },
     status(status) {
       if (json) {
@@ -1015,7 +1015,7 @@ async function runCheck({ flags, env, cwd, reporter, prompter, menuLoop }) {
     env,
     installerVersion: INSTALLER_VERSION,
   });
-  const exit = comparison.skills.some((skill) => skill.changed) ? 1 : 0;
+  const exit = comparison.skills.some((skill) => skill.changed && skill.status !== "downgrade") ? 1 : 0;
   if (!prompter?.showVersions || reporter.json) {
     reporter.check(comparison);
     return exit;
@@ -1071,7 +1071,8 @@ async function reportCommandResult({ interactive, reporter, prompter, plan, resu
     await prompter.showResult(result, plan, { externalChanged });
     return;
   }
-  reporter.plan(plan, result, { includePlan: !interactive, externalChanged });
+  const configureHint = interactive ? undefined : cliConfigureHint;
+  reporter.plan(plan, result, { includePlan: !interactive, externalChanged, configureHint });
 }
 
 function cleanupInterruptedNewDirectories({ plan, context }) {
@@ -1314,7 +1315,8 @@ function interruptionMessage(applyStarted) {
   return applyStarted ? STOPPED_MESSAGE : QUIT_MESSAGE;
 }
 
-function printPlainEnding({ prompter, json, exitCode, applyStarted, stdout }) {
+function printPlainEnding({ prompter, json, exitCode, applyStarted, failed, stdout }) {
+  if (!prompter && !json && failed) stdout.write(`Exit: ${exitCode}\n`);
   if (!prompter || json || exitCode !== 130) return;
   stdout.write(`${interruptionMessage(applyStarted)}\n`);
 }
@@ -1417,6 +1419,7 @@ export async function main(argv = process.argv.slice(2), options = {}) {
   let skippedSkills = 0;
   let lastExit = null;
   let lastError = null;
+  let failed = false;
   const controller = new AbortController();
   const finish = (code) => {
     exitCode = code;
@@ -1508,6 +1511,7 @@ export async function main(argv = process.argv.slice(2), options = {}) {
     }
   } catch (error) {
     if (controller.signal.aborted) return finish(130);
+    failed = true;
     reporter.error(error instanceof Error ? error.message : String(error));
     if (error instanceof InvalidAnswerError) return finish(2);
     if (error instanceof CliError) return finish(error.exit);
@@ -1519,7 +1523,7 @@ export async function main(argv = process.argv.slice(2), options = {}) {
     prompter?.close();
     const errorMessage = reporter.flushError() ?? flushMenuError({ lastError, lastExit, exitCode, stderr });
     printEnding({
-      tui, prompter, json: reporter.json, exitCode, applyStarted, skippedSkills, errorMessage, env, stdout,
+      tui, prompter, json: reporter.json, exitCode, applyStarted, skippedSkills, errorMessage, failed, env, stdout,
     });
   }
 }

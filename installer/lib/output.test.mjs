@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
-  questionText, reasonText, renderComparison, renderPlan, renderResult, renderStatus, renderVersions, STATE_WORDS,
+  questionText, cliConfigureHint, reasonText, renderComparison, renderPlan, renderResult, renderStatus, renderVersions, STATE_WORDS,
 } from "./output.mjs";
 import { setupOptions } from "./tui-prompter.mjs";
 import { joinContinuation, renderCommand, tokenize } from "./shell-command.mjs";
@@ -110,6 +110,12 @@ test("MUST 8 Next numbers restart and points preset examples at Configure", () =
     exit: 0,
   }, { columns: null });
   assert.match(output, /Next\n  1\. Restart Claude Code to load skill changes\.\n  2\. Optional: council has a preset example\. Choose Configure to copy it\./);
+  const commandOutput = renderResult({
+    results: [{ name: "council", status: "applied" }],
+    notices: ["council: copy assets/preset.example.md to presets/<name>.md"],
+    exit: 0,
+  }, { columns: null, configureHint: cliConfigureHint });
+  assert.match(commandOutput, /1\. Optional: council has a preset example\. Run `skills configure council` to copy it\./);
 });
 
 test("human results filter MCP reconnect unless external setup changed", () => {
@@ -264,4 +270,14 @@ test("R8 an interrupted item reads as stopped in human output only", () => {
 test("R15 setupOptions takes the payload kind", () => {
   assert.deepEqual(setupOptions("undo").map((option) => option.value), ["recheck", "leave", "cancel"]);
   assert.deepEqual(setupOptions("external").map((option) => option.value), ["recheck", "skip", "decline"]);
+});
+
+test("renderComparison and renderVersions mark a downgrade row", () => {
+  const report = {
+    installer: { local: "1.1.0", remote: "1.1.0", changed: false },
+    source: { path: "/src", commit: "abc" },
+    skills: [{ name: "alpha", installed: "v2.0.0", available: "v1.0.0", changed: true, status: "downgrade" }],
+  };
+  assert.match(renderComparison(report), /alpha: v2\.0\.0 -> v1\.0\.0 \[downgrade\]\n/);
+  assert.match(renderVersions(report).join("\n"), /v1\.0\.0 \[downgrade\]/);
 });

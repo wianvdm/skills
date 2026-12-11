@@ -1,6 +1,6 @@
 import {
-  ACTION_LABELS, EXTRA_NOTE, NEW_VERSION_WAITING, reasonText, renderResult, resultErrorText, renderStatus, resultVersion,
-  resultWord, savedCopiesText, savedCopyLine, SKILL_LABEL, STATE_WORDS, STOPPED_MESSAGE, YOURS_NOTE,
+  ACTION_LABELS, EXTRA_NOTE, NEW_VERSION_WAITING, renderResult, resultErrorText, renderStatus, resultVersion,
+  resultWord, savedCopiesText, savedCopyLine, SKILL_LABEL, skillHeading, STATE_WORDS, STOPPED_MESSAGE, YOURS_NOTE,
 } from "./output.mjs";
 import { sandboxSetupLines } from "./sandbox.mjs";
 import { currentShellCommands, wrapCommand } from "./shell-command.mjs";
@@ -278,7 +278,7 @@ function planDetail(plan) {
   const lines = [];
   for (const skill of plan.skills) {
     const stateWord = STATE_WORDS[skill.state] ?? skill.state;
-    lines.push({ text: `${skill.name}: ${actionLabel(plan, skill)} (${stateWord}) · ${reasonText(skill.reason)}`, tone: "heading" });
+    lines.push({ text: skillHeading(skill.name, actionLabel(plan, skill), stateWord, skill.reason), tone: "heading" });
     lines.push(`  version: ${skill.version?.from ?? "none"} -> ${skill.version?.to ?? "none"}`);
     if (skill.conflicts?.length) lines.push(`  conflicts: ${skill.conflicts.join(", ")}`);
     for (const operation of skill.ops) lines.push(`  ${operation.op} ${operation.path}${operation.to ? ` -> ${operation.to}` : ""}`);

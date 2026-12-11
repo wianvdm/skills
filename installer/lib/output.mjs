@@ -81,6 +81,13 @@ export function reasonText(reason) {
   return (REASON_WORDS.get(reason) ?? reason).replaceAll("; ", " · ");
 }
 
+export function skillHeading(name, action, state, reason) {
+  const shown = state.startsWith(action) ? state : `${action} (${state})`;
+  const repeats = new Set([action, state, shown]);
+  const reasons = reasonText(reason).split(" · ").filter((part) => !repeats.has(part));
+  return [`${name}: ${shown}`, ...reasons].join(" · ");
+}
+
 export function questionText(question) {
   return (QUESTION_WORDS.get(question) ?? question).replaceAll("; ", " · ");
 }
@@ -240,7 +247,7 @@ export function renderPlan(plan, { includeExit = true } = {}) {
   for (const skill of plan.skills) {
     const fromVersion = skill.version?.from ?? "none";
     const toVersion = skill.version?.to ?? "none";
-    lines.push(`\n${skill.name}: ${ACTION_LABELS[skill.action] ?? skill.action} (${STATE_WORDS[skill.state] ?? skill.state}) · ${reasonText(skill.reason)}`);
+    lines.push(`\n${skillHeading(skill.name, ACTION_LABELS[skill.action] ?? skill.action, STATE_WORDS[skill.state] ?? skill.state, skill.reason)}`);
     lines.push(`  version: ${fromVersion} -> ${toVersion} [${skill.version?.label ?? "same"}]`);
     for (const operation of skill.ops) {
       const destination = operation.to ? ` -> ${operation.to}` : "";

@@ -192,7 +192,8 @@ test("renderPlan names held skills, deleted saved copies and an up-to-date plan"
   const held = renderPlan(planDocument([planSkill({
     action: "hold", state: "held", reason: "keep local files", snapshots: [], pending: null, extras: [], userOwned: [],
   })]));
-  assert.match(held, /alpha: update skipped \(update skipped \(your changes kept\)\) · update skipped \(your changes kept\)/);
+  assert.match(held, /^alpha: update skipped \(your changes kept\)$/m);
+  assert.doesNotMatch(held, /update skipped \(update skipped/);
   const prune = renderPlan(planDocument([], { prune: { olderThanDays: 30, includePinned: false, candidates: [] } }));
   assert.match(prune, /Delete saved copies older than 30 days, not deleting those kept until you delete them/);
   assert.match(prune, /No saved copies match\./);

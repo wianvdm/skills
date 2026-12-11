@@ -9,7 +9,7 @@ hooks:
         - type: command
           command: 'node "$HOME/.claude/skills/overseer/hooks/guard.mjs" || node "${CLAUDE_PROJECT_DIR}/.claude/skills/overseer/hooks/guard.mjs"'
 metadata:
-  version: "v1.0.0"
+  version: "v1.0.1"
 ---
 
 # Overseer

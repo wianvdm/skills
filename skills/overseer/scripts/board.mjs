@@ -107,6 +107,22 @@ function repositoryRoot() {
   }
 }
 
+function canonicalPath(filePath) {
+  const missingSegments = [];
+  let ancestor = path.resolve(filePath);
+  while (!fs.existsSync(ancestor)) {
+    const parent = path.dirname(ancestor);
+    if (parent === ancestor) fail(`Cannot resolve path: ${filePath}`);
+    missingSegments.unshift(path.basename(ancestor));
+    ancestor = parent;
+  }
+  try {
+    return path.join(fs.realpathSync.native(ancestor), ...missingSegments);
+  } catch {
+    fail(`Cannot resolve path: ${filePath}`);
+  }
+}
+
 function validateScope(scope) {
   requiredText(scope, "scope");
   if (!/^[a-z0-9][a-z0-9._-]*$/i.test(scope)) {
@@ -206,9 +222,14 @@ function initializeBoard(options, positional) {
   const scope = validateScope(requiredOption(options, "scope"));
   const boardDir = path.resolve(requiredOption(options, "board"));
   const expectedDir = path.resolve(root, ".artifacts", scope, "overseer");
-  if (boardDir !== expectedDir) fail(`Board directory must be ${expectedDir}`);
+  const canonicalBoardDir = canonicalPath(boardDir);
+  const canonicalExpectedDir = canonicalPath(expectedDir);
+  const boardMatches = process.platform === "win32"
+    ? canonicalBoardDir.toLowerCase() === canonicalExpectedDir.toLowerCase()
+    : canonicalBoardDir === canonicalExpectedDir;
+  if (!boardMatches) fail(`Board directory must be ${expectedDir}`);
   if (fs.existsSync(boardJsonPath(boardDir))) fail(`Board already exists at ${boardJsonPath(boardDir)}`);
-  requireIgnored(root, boardDir);
+  requireIgnored(root, expectedDir);
 
   const skillDir = path.resolve(options["skill-dir"] || DEFAULT_SKILL_DIR);
   const version = currentSkillVersion(skillDir);

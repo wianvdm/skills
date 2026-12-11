@@ -34,12 +34,16 @@ function normalizedPath(target) {
   return target;
 }
 
+export function isMissingPathError(error) {
+  return error.code === "ENOENT" || error.code === "ENOTDIR";
+}
+
 function pathExists(target) {
   try {
     lstatSync(target);
     return true;
   } catch (error) {
-    if (error.code === "ENOENT") return false;
+    if (isMissingPathError(error)) return false;
     throw error;
   }
 }

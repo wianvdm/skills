@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { isMissingPathError } from "./fsops.mjs";
 
 export const HASH_ID = "sha256-lf-v1";
 const BINARY_PROBE_BYTES = 8192;
@@ -38,7 +39,7 @@ export function hashFile(absolutePath) {
   try {
     return hashBuffer(readFileSync(absolutePath));
   } catch (error) {
-    if (error.code === "ENOENT") return null;
+    if (isMissingPathError(error)) return null;
     throw error;
   }
 }

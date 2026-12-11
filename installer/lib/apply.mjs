@@ -319,7 +319,7 @@ function currentHash(absPath) {
   try {
     return hashFile(absPath);
   } catch (error) {
-    if (["ENOENT", "ENOTDIR", "EISDIR"].includes(error.code)) return null;
+    if (error.code === "EISDIR") return null;
     throw error;
   }
 }
@@ -626,17 +626,17 @@ function updatedRecord({skill, record, context}) {
   const next = structuredClone(record);
   next.skills ??= {};
   if (skill.record === "delete") {
-    const key = findRecordKey({record: next, name: skill.name, caseInsensitive: context.caseInsensitive}) ?? skill.name;
+    const key = findRecordKey({record: next, name: skill.name, caseInsensitive: true}) ?? skill.name;
     delete next.skills[key];
     return next;
   }
   if (skill.record !== "set") return next;
 
-  const key = findRecordKey({record: next, name: skill.name, caseInsensitive: context.caseInsensitive}) ?? skill.name;
+  const key = findRecordKey({record: next, name: skill.name, caseInsensitive: true}) ?? skill.name;
   const previous = next.skills[key] ?? {};
   if (skill.migrateFrom) {
     const oldName = skill.migrateFrom.skill;
-    const oldKey = findRecordKey({record: next, name: oldName, caseInsensitive: context.caseInsensitive}) ?? oldName;
+    const oldKey = findRecordKey({record: next, name: oldName, caseInsensitive: true}) ?? oldName;
     delete next.skills[oldKey];
   }
   if (skill.action === "hold") {
@@ -824,7 +824,7 @@ function rollbackFailureMessage(failure) {
 function markIncomplete({record, skill, context, files, reason}) {
   const next = structuredClone(record);
   next.skills ??= {};
-  const key = findRecordKey({record: next, name: skill.name, caseInsensitive: context.caseInsensitive}) ?? skill.name;
+  const key = findRecordKey({record: next, name: skill.name, caseInsensitive: true}) ?? skill.name;
   const previous = next.skills[key] ?? {};
   const created = previous.incomplete?.created ?? !Object.hasOwn(next.skills, key);
   next.skills[key] = {

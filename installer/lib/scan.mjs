@@ -16,12 +16,15 @@ export function scanTarget({ target, record, source, caseInsensitive = defaultCa
   const entries = recordValue?.skills ?? {};
   const sourceSkills = source?.skills ?? [];
   const diskFolders = readTargetFolders(target, caseInsensitive);
-  const names = collectNames(entries, sourceSkills, caseInsensitive);
+  const names = collectNames(entries, sourceSkills);
 
   return names.map((name) => {
-    const sourceSkill = findByName(sourceSkills, name, caseInsensitive);
-    const entry = findEntry(entries, name, caseInsensitive);
-    const canonicalName = sourceSkill?.name ?? entry?.name ?? name;
+    const sourceSkill = findByName(sourceSkills, name);
+    const entry = findEntry(entries, name);
+    const sourceName = sourceSkill?.name ?? entry?.name ?? name;
+    const useRecordFolder = Boolean(entry) && !diskFolders.has(foldKey(sourceName, caseInsensitive))
+      && diskFolders.has(foldKey(entry.name, caseInsensitive));
+    const canonicalName = useRecordFolder ? entry.name : sourceName;
     const diskName = diskFolders.get(foldKey(canonicalName, caseInsensitive));
     const dir = path.join(target, diskName ?? canonicalName);
     const link = readLink(dir);
@@ -38,16 +41,16 @@ export function scanTarget({ target, record, source, caseInsensitive = defaultCa
   });
 }
 
-function collectNames(entries, sourceSkills, caseInsensitive) {
+function collectNames(entries, sourceSkills) {
   const names = new Map();
   for (const sourceSkill of sourceSkills) {
-    if (!isReserved(sourceSkill.name, caseInsensitive)) {
-      names.set(foldKey(sourceSkill.name, caseInsensitive), sourceSkill.name);
+    if (!isReserved(sourceSkill.name)) {
+      names.set(foldKey(sourceSkill.name, true), sourceSkill.name);
     }
   }
   for (const name of Object.keys(entries)) {
-    const key = foldKey(name, caseInsensitive);
-    if (!isReserved(name, caseInsensitive) && !names.has(key)) names.set(key, name);
+    const key = foldKey(name, true);
+    if (!isReserved(name) && !names.has(key)) names.set(key, name);
   }
   return [...names.values()].sort((a, b) => a.localeCompare(b));
 }
@@ -62,7 +65,7 @@ function readTargetFolders(target, caseInsensitive) {
     throw error;
   }
   for (const child of children) {
-    if (!isSkillFolder(child) || isReserved(child.name, caseInsensitive)) continue;
+    if (!isSkillFolder(child) || isReserved(child.name)) continue;
     folders.set(foldKey(child.name, caseInsensitive), child.name);
   }
   return folders;
@@ -72,18 +75,18 @@ function isSkillFolder(child) {
   return child.isDirectory() || child.isSymbolicLink() || child.isJunction?.();
 }
 
-function isReserved(name, caseInsensitive) {
-  return name.startsWith(".") || foldKey(name, caseInsensitive) === foldKey("synced", caseInsensitive);
+function isReserved(name) {
+  return name.startsWith(".") || foldKey(name, true) === foldKey("synced", true);
 }
 
-function findByName(skills, name, caseInsensitive) {
-  const key = foldKey(name, caseInsensitive);
-  return skills.find((skill) => foldKey(skill.name, caseInsensitive) === key);
+function findByName(skills, name) {
+  const key = foldKey(name, true);
+  return skills.find((skill) => foldKey(skill.name, true) === key);
 }
 
-function findEntry(entries, name, caseInsensitive) {
-  const key = foldKey(name, caseInsensitive);
-  const actualName = Object.keys(entries).find((candidate) => foldKey(candidate, caseInsensitive) === key);
+function findEntry(entries, name) {
+  const key = foldKey(name, true);
+  const actualName = Object.keys(entries).find((candidate) => foldKey(candidate, true) === key);
   return actualName === undefined ? undefined : { name: actualName, value: entries[actualName] };
 }
 

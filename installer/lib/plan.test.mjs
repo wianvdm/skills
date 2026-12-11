@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { hashBuffer, hashTree } from "./hash.mjs";
+import { isMissingPathError } from "./fsops.mjs";
+import { scanTarget } from "./scan.mjs";
 import {
   buildInstallPlan, buildRemovePlan, buildRestorePlan, verifyFingerprint,
 } from "./plan.mjs";
@@ -89,6 +91,11 @@ function onlySkill(plan) {
   assert.equal(plan.skills.length, 1);
   return plan.skills[0];
 }
+
+test("missing-path errors include only ENOENT and ENOTDIR", () => {
+  const codes = ["ENOENT", "ENOTDIR", "EISDIR", "EACCES"];
+  assert.deepEqual(codes.map((code) => isMissingPathError({code})), [true, true, false, false]);
+});
 
 test("row 1 unchanged disk and upstream does nothing", (t) => {
   const skill = onlySkill(rowPlan(t, { before: "same", disk: "same", upstream: "same" }));
@@ -208,6 +215,28 @@ test("row 17 file-directory swap deletes the old side before creating", (t) => {
   }).install({ decisions: { onConflict: "override" } });
   const skill = onlySkill(plan);
   assert.deepEqual(skill.ops.map(({ op, row: number }) => ({ op, row: number })), [
+    { op: "delete", row: 3 }, { op: "create", row: 17 },
+  ]);
+});
+
+test("planning treats ENOTDIR from a file-as-parent path as absent", (t) => {
+  const current = fixture(t, {
+    upstream: { "to-dir/child.txt": "new" }, disk: { "to-dir": "base" }, baseline: { "to-dir": hash("base") },
+  });
+  const absentChild = path.join(current.box.target, "alpha", "to-dir", "child.txt");
+  const lstatSync = fs.lstatSync;
+  t.mock.method(fs, "lstatSync", (target) => {
+    if (target !== absentChild) return lstatSync(target);
+    const error = new Error("ENOTDIR: not a directory");
+    error.code = "ENOTDIR";
+    throw error;
+  });
+  const plan = buildInstallPlan({
+    scan: [current.scanSkill], source: current.source, record: current.record, selection: ["alpha"],
+    decisions: { onConflict: "override" }, target: current.box.target, stateDir: current.box.stateDir,
+    caseInsensitive: false, now: NOW,
+  });
+  assert.deepEqual(onlySkill(plan).ops.map(({ op, row: number }) => ({ op, row: number })), [
     { op: "delete", row: 3 }, { op: "create", row: 17 },
   ]);
 });
@@ -367,6 +396,42 @@ test("busy skip exits 1 and even-if-busy proceeds to file planning", (t) => {
   }));
   assert.equal(proceeded.action, "hold");
   assert.deepEqual(proceeded.conflicts, ["file.txt"]);
+});
+
+test("case-only source rename keeps the recorded target folder on case-sensitive paths", (t) => {
+  const current = fixture(t, {
+    name: "Alpha", upstream: { "file.txt": "new" }, disk: { "file.txt": "base" },
+    baseline: { "file.txt": hash("base") },
+  });
+  current.sourceSkill.name = "alpha";
+  const scan = scanTarget({
+    target: current.box.target, record: current.record, source: current.source, caseInsensitive: false,
+  });
+  const plan = buildInstallPlan({
+    scan, source: current.source, record: current.record, decisions: {},
+    target: current.box.target, stateDir: current.box.stateDir, caseInsensitive: false, now: NOW,
+  });
+  const skill = onlySkill(plan);
+  assert.equal(skill.action, "install");
+  assert.equal(skill.name, "Alpha");
+  assert.equal(scan[0].dir, current.targetDir);
+  assert.deepEqual(skill.ops.map(({ op, path: rel }) => ({ op, path: rel })), [
+    { op: "replace", path: "file.txt" },
+  ]);
+});
+
+test("skill names match case-insensitively when paths are case-sensitive", (t) => {
+  const current = fixture(t, {
+    upstream: { "file.txt": "same" }, disk: { "file.txt": "same" }, baseline: { "file.txt": hash("same") },
+  });
+  const plan = buildInstallPlan({
+    scan: [current.scanSkill], source: current.source, record: current.record, selection: ["ALPHA"],
+    decisions: {}, target: current.box.target, stateDir: current.box.stateDir, caseInsensitive: false, now: NOW,
+  });
+  const skill = onlySkill(plan);
+  assert.equal(skill.name, "alpha");
+  assert.equal(skill.action, "none");
+  assert.equal(skill.exit, 0);
 });
 
 test("case-insensitive planning adopts an equal path with different casing", (t) => {

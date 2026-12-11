@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { hashFile, hashTree } from "./hash.mjs";
-import { listFiles } from "./fsops.mjs";
+import { isMissingPathError, listFiles } from "./fsops.mjs";
 import {
   defaultCaseInsensitive,
   foldKey,
@@ -61,7 +61,7 @@ export function buildInstallPlan({
 }) {
   const context = {
     scan, source, record, decisions, busy, target, stateDir, caseInsensitive, now, command,
-    selection: selectSkills({ scan, record, selection, caseInsensitive }),
+    selection: selectSkills({ scan, record, selection }),
   };
   const plan = newPlan(command, target, source);
   for (const selected of context.selection.skills) {
@@ -75,11 +75,11 @@ export function buildRemovePlan({
   scan = [], source = {}, record = {}, selection, decisions = {}, busy = {},
   target, stateDir, caseInsensitive = defaultCaseInsensitive(),
 }) {
-  const selected = selectSkills({ scan, record, selection, caseInsensitive });
+  const selected = selectSkills({ scan, record, selection });
   const plan = newPlan("remove", target, source);
   for (const item of selected.skills) {
     const scanSkill = item.scanSkill;
-    const entry = getEntry(record, scanSkill?.name ?? item.name, caseInsensitive)?.value;
+    const entry = getEntry(record, scanSkill?.name ?? item.name)?.value;
     const skill = baseSkill({
       name: scanSkill?.name ?? item.name,
       state: scanSkill?.state ?? "missing",
@@ -92,8 +92,8 @@ export function buildRemovePlan({
       plan.skills.push(skill);
       continue;
     }
-    const options = decisionsFor(decisions, skill.name, caseInsensitive);
-    if (isBusy(busy, skill.name, caseInsensitive) && !options.evenIfBusy) {
+    const options = decisionsFor(decisions, skill.name);
+    if (isBusy(busy, skill.name) && !options.evenIfBusy) {
       gate(skill, { exit: 1, flag: "--even-if-busy", question: "Skill is busy; remove anyway?", reason: "busy" });
       plan.skills.push(skill);
       continue;
@@ -109,7 +109,7 @@ export function buildRestorePlan({
   target, stateDir, caseInsensitive = defaultCaseInsensitive(), now = new Date(), snapshotId,
 }) {
   const snapshots = listSnapshots(stateDir);
-  const chosen = chooseRestoreSkills({ scan, snapshots, selection, snapshotId, record, caseInsensitive });
+  const chosen = chooseRestoreSkills({ scan, snapshots, selection, snapshotId, record });
   const plan = newPlan("restore", target, source);
   for (const item of chosen) {
     plan.skills.push(planRestoreSkill({
@@ -181,8 +181,8 @@ function planInstallSkill(context) {
   const { selected, scan, source, record, decisions, busy, caseInsensitive } = context;
   const original = selected.scanSkill;
   const name = original?.name ?? selected.name;
-  const sourceSkill = findByName(source.skills ?? [], name, caseInsensitive);
-  const originalEntry = getEntry(record, name, caseInsensitive)?.value;
+  const sourceSkill = findByName(source.skills ?? [], name);
+  const originalEntry = getEntry(record, name)?.value;
   const migration = original && sourceSkill
     ? findMigration({ scan, sourceSkill, original, record, stateDir: context.stateDir, caseInsensitive })
     : null;
@@ -209,13 +209,13 @@ function planInstallSkill(context) {
     skill.reason = "retired; use remove to uninstall";
     return skill;
   }
-  if (original.state === "linked" && !decisionsFor(decisions, name, caseInsensitive).convertLinks) {
+  if (original.state === "linked" && !decisionsFor(decisions, name).convertLinks) {
     gate(skill, { exit: 1, flag: "--convert-links", question: "Convert the linked folder to a managed copy?", reason: "linked" });
     skill.notices.push(`link target: ${original.linkTarget}`);
     return skill;
   }
 
-  const options = decisionsFor(decisions, name, caseInsensitive);
+  const options = decisionsFor(decisions, name);
   if (original.state === "missing" && !selected.explicit) {
     skill.action = "drop";
     skill.reason = "folder missing; drop managed record entry";
@@ -236,7 +236,7 @@ function planInstallSkill(context) {
     return skill;
   }
   if (entry && sourceSkill && !setVersionGate({ skill, options })) return skill;
-  if (isBusy(busy, name, caseInsensitive) && !options.evenIfBusy) {
+  if (isBusy(busy, name) && !options.evenIfBusy) {
     gate(skill, { exit: 1, flag: "--even-if-busy", question: "Skill is busy; update anyway?", reason: "busy" });
     return skill;
   }
@@ -561,9 +561,9 @@ function planRemoveSkill({ skill, scanSkill, entry, stateDir, caseInsensitive })
 function planRestoreSkill(context) {
   const { item, scan, source, record, decisions, busy, target, caseInsensitive } = context;
   const name = item.name;
-  const sourceSkill = findByName(source.skills ?? [], name, caseInsensitive);
-  const entry = getEntry(record, name, caseInsensitive)?.value;
-  let scanSkill = findByName(scan, name, caseInsensitive);
+  const sourceSkill = findByName(source.skills ?? [], name);
+  const entry = getEntry(record, name)?.value;
+  let scanSkill = findByName(scan, name);
   if (!scanSkill) scanSkill = scanRestoreTarget({ name, target, entry, sourceSkill });
   const skill = baseSkill({ name, state: scanSkill.state, entry, sourceSkill });
   skill.version = { from: entry?.version ?? null, to: item.snapshot?.version ?? null, label: "restore" };
@@ -572,7 +572,7 @@ function planRestoreSkill(context) {
     return skill;
   }
   const crossVersion = Boolean(entry?.version && item.snapshot.version && entry.version !== item.snapshot.version);
-  const options = decisionsFor(decisions, name, caseInsensitive);
+  const options = decisionsFor(decisions, name);
   if (crossVersion && !options.allowCrossVersion) {
     gate(skill, { exit: 2, flag: "--allow-cross-version", question: "Restore across skill versions?", reason: "cross-version restore" });
     return skill;
@@ -581,7 +581,7 @@ function planRestoreSkill(context) {
     gate(skill, { exit: 2, flag: null, question: "Restore into a linked folder is not safe", reason: "linked" });
     return skill;
   }
-  if (isBusy(busy, name, caseInsensitive) && !options.evenIfBusy) {
+  if (isBusy(busy, name) && !options.evenIfBusy) {
     gate(skill, { exit: 1, flag: "--even-if-busy", question: "Skill is busy; restore anyway?", reason: "busy" });
     return skill;
   }
@@ -627,10 +627,10 @@ function planRestoreSkill(context) {
   return skill;
 }
 
-function chooseRestoreSkills({ scan, snapshots, selection, snapshotId, record, caseInsensitive }) {
+function chooseRestoreSkills({ scan, snapshots, selection, snapshotId, record }) {
   const known = new Map();
-  for (const skill of scan) known.set(foldKey(skill.name, caseInsensitive), skill.name);
-  for (const snapshot of snapshots) known.set(foldKey(snapshot.skill, caseInsensitive), snapshot.skill);
+  for (const skill of scan) known.set(foldKey(skill.name, true), skill.name);
+  for (const snapshot of snapshots) known.set(foldKey(snapshot.skill, true), snapshot.skill);
   const requested = selectionNames(selection);
   let names = requested.all ? [...known.values()] : requested.names;
   if (!names.length && snapshotId) {
@@ -640,13 +640,13 @@ function chooseRestoreSkills({ scan, snapshots, selection, snapshotId, record, c
   const items = names.map((name) => ({ name, snapshot: null, reason: "snapshot required" }));
   if (snapshotId) {
     for (const item of items) {
-      item.snapshot = snapshots.find((snapshot) => sameName(snapshot.skill, item.name, caseInsensitive)
+      item.snapshot = snapshots.find((snapshot) => sameName(snapshot.skill, item.name)
         && (snapshot.id === snapshotId || `${snapshot.skill}/${snapshot.id}` === snapshotId)) ?? null;
       if (!item.snapshot) item.reason = "snapshot not found";
     }
   }
   for (const item of items) {
-    if (!known.has(foldKey(item.name, caseInsensitive)) && !item.snapshot) item.reason = "unknown skill or snapshot";
+    if (!known.has(foldKey(item.name, true)) && !item.snapshot) item.reason = "unknown skill or snapshot";
   }
   return items;
 }
@@ -661,7 +661,7 @@ function scanRestoreTarget({ name, target, entry, sourceSkill }) {
       skip: (rel) => isProtected(rel, setup.protected) || isKept(rel, setup.keep) || isProtectedTree(rel, setup.protected),
     });
   } catch (error) {
-    if (error.code !== "ENOENT") throw error;
+    if (!isMissingPathError(error)) throw error;
     listing = { files: [], dirs: [] };
   }
   for (const rel of listing.files) {
@@ -724,20 +724,20 @@ function need({ flag, question, options, defaultValue }) {
   return { flag, question, options, default: defaultValue };
 }
 
-function selectSkills({ scan, record, selection, caseInsensitive }) {
+function selectSkills({ scan, record, selection }) {
   const requested = selectionNames(selection);
-  const explicit = new Set(requested.names.map((name) => foldKey(name, caseInsensitive)));
+  const explicit = new Set(requested.names.map((name) => foldKey(name, true)));
   let skills;
   if (requested.all) {
-    skills = scan.map((scanSkill) => ({ scanSkill, name: scanSkill.name, explicit: explicit.has(foldKey(scanSkill.name, caseInsensitive)) }));
+    skills = scan.map((scanSkill) => ({ scanSkill, name: scanSkill.name, explicit: explicit.has(foldKey(scanSkill.name, true)) }));
   } else if (requested.names.length) {
     skills = requested.names.map((name) => ({
-      name, scanSkill: findByName(scan, name, caseInsensitive), explicit: true,
+      name, scanSkill: findByName(scan, name), explicit: true,
     }));
   } else {
     const entries = record?.record?.skills ?? record?.skills ?? {};
     skills = Object.keys(entries).map((name) => ({
-      name, scanSkill: findByName(scan, name, caseInsensitive), explicit: false,
+      name, scanSkill: findByName(scan, name), explicit: false,
     }));
   }
   return { skills, explicit, needsSelection: !requested.all && !requested.names.length && skills.length === 0 };
@@ -752,9 +752,9 @@ function selectionNames(selection) {
   return { all: false, names: Array.isArray(names) ? names : [names] };
 }
 
-function decisionsFor(decisions, name, caseInsensitive) {
+function decisionsFor(decisions, name) {
   const perSkill = decisions.perSkill ?? {};
-  const key = Object.keys(perSkill).find((candidate) => sameName(candidate, name, caseInsensitive));
+  const key = Object.keys(perSkill).find((candidate) => sameName(candidate, name));
   const global = Object.fromEntries(Object.entries(decisions).filter(([key]) => key !== "perSkill"));
   return { ...global, ...(key ? perSkill[key] : {}) };
 }
@@ -762,8 +762,8 @@ function decisionsFor(decisions, name, caseInsensitive) {
 function findMigration({ scan, sourceSkill, original, record, stateDir, caseInsensitive }) {
   if (original.entry || !sourceSkill.setup?.replaces?.length) return null;
   for (const oldName of sourceSkill.setup.replaces) {
-    const old = findByName(scan, oldName, caseInsensitive);
-    const entry = getEntry(record, oldName, caseInsensitive)?.value;
+    const old = findByName(scan, oldName);
+    const entry = getEntry(record, oldName)?.value;
     if (!old || !entry || !old.disk) continue;
     const state = hasManagedEdits(entry, old.disk, caseInsensitive) ? "edited" : "clean";
     const removal = planRemoveSkill({
@@ -901,7 +901,7 @@ function listRelativeFiles(dir) {
   try {
     return listFiles(dir, { skip: () => false }).files.sort();
   } catch (error) {
-    if (error.code === "ENOENT") return [];
+    if (isMissingPathError(error)) return [];
     throw error;
   }
 }
@@ -925,22 +925,22 @@ function restoreSetup(sourceSkill, entry) {
   };
 }
 
-function getEntry(record, name, caseInsensitive) {
+function getEntry(record, name) {
   const entries = record?.record?.skills ?? record?.skills ?? {};
-  const actual = findRecordKey({record: {skills: entries}, name, caseInsensitive});
+  const actual = findRecordKey({record: {skills: entries}, name, caseInsensitive: true});
   return actual === null ? null : { name: actual, value: entries[actual] };
 }
 
-function findByName(items, name, caseInsensitive) {
-  return items?.find((item) => sameName(item.name, name, caseInsensitive)) ?? null;
+function findByName(items, name) {
+  return items?.find((item) => sameName(item.name, name)) ?? null;
 }
 
-function sameName(left, right, caseInsensitive) {
-  return foldKey(left, caseInsensitive) === foldKey(right, caseInsensitive);
+function sameName(left, right) {
+  return foldKey(left, true) === foldKey(right, true);
 }
 
-function isBusy(busy, name, caseInsensitive) {
-  const key = Object.keys(busy ?? {}).find((candidate) => sameName(candidate, name, caseInsensitive));
+function isBusy(busy, name) {
+  const key = Object.keys(busy ?? {}).find((candidate) => sameName(candidate, name));
   return Boolean(key && busy[key]?.busy);
 }
 
@@ -955,11 +955,11 @@ function sameStrings(first, second) {
 }
 
 function addCompanionNotice(skill, context) {
-  const selected = new Set(context.selection.skills.map((item) => foldKey(item.scanSkill?.name ?? item.name, context.caseInsensitive)));
+  const selected = new Set(context.selection.skills.map((item) => foldKey(item.scanSkill?.name ?? item.name, true)));
   const installed = new Set(Object.keys(context.record?.record?.skills ?? context.record?.skills ?? {})
-    .map((name) => foldKey(name, context.caseInsensitive)));
+    .map((name) => foldKey(name, true)));
   for (const companion of skill.companions) {
-    const key = foldKey(companion, context.caseInsensitive);
+    const key = foldKey(companion, true);
     if (!selected.has(key) && !installed.has(key)) skill.notices.push(`suggests ${companion}`);
   }
 }
@@ -1001,7 +1001,7 @@ function hashCurrent(absolute) {
   try {
     stat = fs.lstatSync(absolute);
   } catch (error) {
-    if (error.code === "ENOENT") return "null";
+    if (isMissingPathError(error)) return "null";
     throw error;
   }
   if (stat.isSymbolicLink()) {

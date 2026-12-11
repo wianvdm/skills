@@ -158,6 +158,28 @@ test("applies create, replace, delete and case-only rename without rewriting unc
   assert.equal(readJournals(sandbox.stateDir).ok.length, 0);
 });
 
+test("updates record skill names case-insensitively when paths are case-sensitive", async (t) => {
+  const sandbox = sandboxFor(t, "p5-record-name-");
+  makeSourceRepo(sandbox.repo, {
+    alpha: {version: "v1.1.0", files: {"value.txt": "new"}},
+  });
+  writeDisk({ sandbox, skill: "alpha", rel: "SKILL.md", content: readFileSync(sourcePath(sandbox, "alpha", "SKILL.md")) });
+  const diskFile = writeDisk({ sandbox, skill: "alpha", rel: "value.txt", content: "old" });
+  const initial = emptyRecord("1.0.0");
+  initial.skills.Alpha = recordEntry({"value.txt": hashFile(diskFile)});
+  const skill = planSkill("alpha", {
+    version: {from: "v1.0.0", to: "v1.1.0", label: "upgrade"},
+    ops: [contentOp({ sandbox, skill: "alpha", op: "replace", rel: "value.txt" })],
+    baseline: {"value.txt": hashFile(sourcePath(sandbox, "alpha", "value.txt"))},
+  });
+  const {plan, record} = makePlan(sandbox, [skill], initial);
+  const result = await run({ sandbox, plan, record, options: {caseInsensitive: false} });
+
+  assert.equal(result.exit, 0, JSON.stringify(result.results));
+  assert.equal(result.record.skills.Alpha.version, "v1.1.0");
+  assert.deepEqual(Object.keys(readRecord(sandbox.target).record.skills), ["Alpha"]);
+});
+
 test("executes file-directory type swaps in both directions", async (t) => {
   const sandbox = sandboxFor(t, "p3-type-swap-");
   makeSourceRepo(sandbox.repo, {

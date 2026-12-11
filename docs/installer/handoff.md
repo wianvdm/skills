@@ -56,7 +56,9 @@ Done and verified; everything was uncommitted until this PR.
 5. Orchestrate leftovers: remove `RETIRED_SETTINGS`, rename `~/.orchestrate-state/v2` to `~/.orchestrate-state`, make the `createSession` snapshot required.
 6. Deferred: batched remote blob fetch (performance only).
 
-Known limits: a paste arriving more than 40 ms after a prompt could answer it in the numbered fallback. The Claude Code headless order path, Node 22 and POSIX were not run locally. CI has never run on GitHub.
+Known limits: a paste arriving more than 40 ms after a prompt could answer it in the numbered fallback. The Claude Code headless order path, Node 22 and POSIX were not run locally.
+
+CI status: push run 48728952145 and pull request run 48728987024 each failed all four matrix jobs. Ubuntu failed the installer tests `update plans and applies replace, delete and create rows`, `executes file-directory type swaps in both directions` and `row 17 file-directory swap deletes the old side before creating`; Windows failed 22 overseer board tests. The fixes land in the commit following those runs.
 
 ## How to resume on another device
 

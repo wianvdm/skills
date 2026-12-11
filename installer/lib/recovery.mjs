@@ -259,7 +259,7 @@ function currentHash(absPath) {
   try {
     return hashFile(absPath);
   } catch (error) {
-    if (["ENOENT", "ENOTDIR", "EISDIR"].includes(error.code)) return null;
+    if (error.code === "EISDIR") return null;
     throw error;
   }
 }

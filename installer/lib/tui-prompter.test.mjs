@@ -604,15 +604,16 @@ test("P7 setup Undo block shows whole in one viewport at 60x24", async (t) => {
     commands: [displayCommand(`claude mcp add orchestrate -- node '${longPath}' --harness claude-code`)],
     undo: [displayCommand("claude mcp remove orchestrate -s user ; claude mcp remove orchestrate -s project ; claude mcp remove orchestrate -s local")],
   });
+  answer.catch(() => {});
   const frames = [];
   for (let index = 0; index < 6; index += 1) {
     await press(stdin, "\x1b[6~");
     frames.push(text().split("\x1b[H\x1b[2J").at(-1));
   }
-  const undoFrames = frames.filter((frame) => frame.includes("  Undo:") || frame.includes("Env:CLAUDE_CONFIG_DIR"));
+  const undoFrames = frames.filter((frame) => frame.includes("  Undo:") || frame.includes("-s local"));
   assert.ok(undoFrames.length > 0);
   for (const frame of undoFrames) {
-    assert.ok(frame.includes("  Undo:") && frame.includes("Env:CLAUDE_CONFIG_DIR"), frame);
+    assert.ok(frame.includes("  Undo:") && frame.includes("-s local") && frame.includes("POSIX:"), frame);
   }
   await press(stdin, "\x1b[B");
   await press(stdin, "\r");

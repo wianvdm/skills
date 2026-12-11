@@ -106,7 +106,7 @@ export function initialState(screen) {
     cursor: initial < 0 ? 0 : initial,
     checked,
     showDetail: false,
-    applyToRemaining: false,
+    applyToRemaining: Boolean(screen.initialRepeat),
     payloadCursor: 0,
     error: null,
     outcome: null,

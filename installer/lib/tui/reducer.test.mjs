@@ -208,3 +208,15 @@ test("keys that do not apply and settled outcomes leave state unchanged", () => 
   const settled = reduce(initial, KEY.QUIT);
   assert.equal(reduce(settled, KEY.DOWN), settled);
 });
+
+test("R2 an initial repeat starts the toggle on and the answer submits it", () => {
+  const screen = select({
+    repeatOffer: true,
+    initial: "b",
+    initialRepeat: true,
+    options: [...options, { value: "repeat", label: "Same answer for the remaining 2 skills", repeat: true }],
+  });
+  const state = initialState(screen);
+  assert.equal(state.applyToRemaining, true);
+  assert.deepEqual(reduce(state, KEY.ENTER).outcome, { type: "submit", value: "b", repeat: true });
+});

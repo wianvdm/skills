@@ -144,7 +144,9 @@ const CONFIRM_NOTE = "Nothing is written until you confirm.";
 const PLAIN_PALETTE = createPalette(false);
 const ACTION_LABELS = { adopt: "take over", hold: "keep", none: "leave" };
 const FILE_COUNT_LEGEND = "Files: + new · ~ replaced · - deleted · > renamed";
-const FILE_COUNT_SEPARATOR = " · ";
+const FILE_COUNT_STYLE = { separator: " · ", saved: "copy saved" };
+const COMPACT_FILE_COUNT_STYLE = { separator: ", ", saved: "saved" };
+const SUMMARY_INDENT = 2;
 const PLAN_TABLE_COLUMNS = [
   { key: "name", label: SKILL_LABEL },
   { key: "action", label: "Action" },
@@ -210,7 +212,7 @@ function planTotals(plan) {
   return `${actionTotals(plan)} · ${fileTotals(plan)}`;
 }
 
-function fileCountsText(skill) {
+function fileCountsText(skill, style) {
   const counts = operationCounts(skill);
   const pending = pendingCount(skill);
   const changes = [
@@ -221,25 +223,32 @@ function fileCountsText(skill) {
   ].filter(Boolean).join(" ");
   const parts = [
     changes,
-    skill.snapshots.length && "copy saved",
+    skill.snapshots.length && style.saved,
     pending && `${pending} waiting`,
   ].filter(Boolean);
-  return parts.join(FILE_COUNT_SEPARATOR) || "no changes";
+  return parts.join(style.separator) || "no changes";
 }
 
-function planSummary(plan) {
-  if (plan.prune) return [CONFIRM_NOTE];
-  if (plan.skills.length === 0) return [];
-  const table = renderTable({
+function summaryTable(plan, style) {
+  return renderTable({
     columns: PLAN_TABLE_COLUMNS,
     rows: plan.skills.map((skill) => ({
       name: skill.name,
       action: actionLabel(plan, skill),
       version: `${skill.version?.from ?? "none"} -> ${skill.version?.to ?? "none"}`,
-      files: fileCountsText(skill),
+      files: fileCountsText(skill, style),
     })),
     palette: PLAIN_PALETTE,
   });
+}
+
+function planSummary(plan, columns) {
+  if (plan.prune) return [CONFIRM_NOTE];
+  if (plan.skills.length === 0) return [];
+  let table = summaryTable(plan, FILE_COUNT_STYLE);
+  if (table.some((line) => SUMMARY_INDENT + line.length > columns)) {
+    table = summaryTable(plan, COMPACT_FILE_COUNT_STYLE);
+  }
   const rows = plan.skills.map((skill, index) => ({
     text: `  ${table[index + 1]}`,
     tone: ["hold", "skip"].includes(skill.action) ? "warn" : null,
@@ -444,6 +453,7 @@ export function createTuiPrompter({ stdin, stdout, env, signal, onInterrupt }) {
       options: options.map(selectOption),
       initial: settings.initial,
       repeatOffer: Boolean(settings.repeatCount),
+      initialRepeat: settings.initialRepeat,
       showAllDetails: Boolean(settings.title),
       footer: settings.title
         ? `up/down move · enter choose${settings.repeatCount ? " · space toggle" : ""} · esc back · q quit`
@@ -456,7 +466,7 @@ export function createTuiPrompter({ stdin, stdout, env, signal, onInterrupt }) {
       kind: "review",
       title: "Plan review",
       prompt: planTotals(plan),
-      summary: planSummary(plan),
+      summary: planSummary(plan, stdout.columns ?? MIN_COLUMNS),
       detail: planDetail(plan),
     }, "Plan");
   }

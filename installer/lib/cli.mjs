@@ -575,7 +575,9 @@ function recordDecision({ skill, answer, currentDecisions }) {
   return booleanDecision && !value;
 }
 
-async function recordInteractiveDecision({ skill, prompter, currentDecisions, position, total, remaining, preselected }) {
+async function recordInteractiveDecision({
+  skill, prompter, currentDecisions, position, total, remaining, preselected, preselectedRepeat,
+}) {
   const options = skill.needs.options.map((option) => ({
     value: option,
     label: `${decisionLabel(skill, option)}${option === skill.needs.default ? " (default)" : ""}`,
@@ -591,6 +593,7 @@ async function recordInteractiveDecision({ skill, prompter, currentDecisions, po
   const question = decisionQuestion(skill);
   const answer = await prompter.choose(prompter.isTui ? question : `${skill.name}: ${question}`, options, {
     initial: preselected ?? skill.needs.default,
+    initialRepeat: preselectedRepeat,
     title: `Decision ${position} of ${total} · ${skill.name}`,
     lines: decisionLines(skill),
     repeatCount: remaining,
@@ -639,10 +642,12 @@ async function resolveInteractiveDecisions({ plan, prompter, rebuild, decisions,
   const state = { current: plan, answered: 0, declinedNames: new Set(), currentDecisions: structuredClone(decisions) };
   state.currentDecisions.perSkill = {};
   let preselected;
+  let preselectedRepeat;
   const reopened = history.pop();
   if (reopened) {
     restoreCheckpoint({ state, checkpoint: reopened, rebuild });
     preselected = reopened.answer;
+    preselectedRepeat = reopened.repeat;
   }
   const maxAttempts = Math.max(1, plan.skills.length * DECISION_ATTEMPTS_PER_SKILL);
   let attempts = 0;
@@ -654,19 +659,21 @@ async function resolveInteractiveDecisions({ plan, prompter, rebuild, decisions,
     const repeated = repeatable ? pending.slice(1).filter((candidate) => candidate.needs.flag === skill.needs.flag) : [];
     const checkpoint = decisionCheckpoint(state);
     const outcome = await recordInteractiveDecision({
-      skill, prompter, currentDecisions: state.currentDecisions, preselected,
+      skill, prompter, currentDecisions: state.currentDecisions, preselected, preselectedRepeat,
       position: state.answered + 1, total: state.answered + pending.length, remaining: repeated.length,
     });
     preselected = undefined;
+    preselectedRepeat = undefined;
     if (outcome.back) {
       const previous = history.pop();
       if (!previous) return BACK;
       restoreCheckpoint({ state, checkpoint: previous, rebuild });
       preselected = previous.answer;
+      preselectedRepeat = previous.repeat;
       continue;
     }
     attempts += 1;
-    history.push({ ...checkpoint, answer: outcome.answer });
+    history.push({ ...checkpoint, answer: outcome.answer, repeat: outcome.repeat });
     state.answered += 1;
     if (outcome.declined) state.declinedNames.add(skill.name.toLowerCase());
     if (outcome.repeat) {
@@ -1228,7 +1235,7 @@ async function runWriteCommand(options) {
             const returnToPicker = ["install", "remove", "restore"].includes(command);
             const answer = await prompter.showBlocked(blockedLines(plan), { returnToPicker });
             if (answer === QUIT || !returnToPicker) return 2;
-            flags = { ...flags, skill: undefined, all: false };
+            flags = { ...flags, skill: undefined, all: false, snapshot: undefined };
             previousSelection = null;
             previousSnapshot = undefined;
             continue selectionLoop;

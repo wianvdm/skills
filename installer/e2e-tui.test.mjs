@@ -1079,6 +1079,36 @@ test("item 11 a menu-chosen Restore starts from the snapshot picker again after 
   assertRestored(result);
 });
 
+test("R1 a blocked Restore with --snapshot returns to the picker and asks for a snapshot", async (t) => {
+  const { run } = await restoreFixture(t);
+  const result = await drive(run, ["restore", "--snapshot", "alpha/missing"], [
+    { text: "On this machine", key: "a" },
+    { text: "[x] alpha", key: ENTER },
+    { text: "Restore · Cannot continue", key: ENTER },
+    { text: "On this machine", key: "a" },
+    { text: "[x] alpha", key: ENTER },
+    { text: "Choose a snapshot to restore.", key: "q" },
+  ]);
+  assert.equal(result.exit, INTERRUPTED_EXIT, result.stderr);
+  assertRestored(result);
+});
+
+test("R2 going back to a repeated decision keeps the repeat toggle on", async (t) => {
+  const { box, run } = await twoAdoptionFixture(t);
+  const result = await drive(run, ["install", "--all"], [
+    { text: "Decision 1 of 2 · alpha", key: DOWN },
+    { text: "Same answer for the remaining 1 skill", key: " " },
+    { text: "[x] Same answer for the remaining 1 skill", key: UP },
+    { text: "Leave it as it is", key: UP },
+    { text: ALPHA_SAVE, key: ENTER },
+    { text: "Plan review", key: ESC },
+    { text: "[x] Same answer for the remaining 1 skill", key: "q" },
+  ]);
+  assert.equal(result.exit, INTERRUPTED_EXIT, result.stderr);
+  assert.equal(read(box.target, "beta/b.txt"), "beta mine");
+  assertRestored(result);
+});
+
 test("item 14 the menu shows a state line and descriptions and never checks the network at startup", async (t) => {
   const { box, run } = await fixture(t);
   assert.equal((await run(["install", "--all", "--apply"])).exit, 0);

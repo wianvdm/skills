@@ -164,16 +164,16 @@ test("review keeps the longest real skill row whole at 80 columns", async (t) =>
     ops: [
       { op: "create", path: "a" }, { op: "create", path: "b" },
       { op: "replace", path: "c" }, { op: "replace", path: "d" }, { op: "replace", path: "e" },
-      { op: "delete", path: "f" },
+      { op: "delete", path: "f" }, { op: "rename", path: "g", to: "h" },
     ],
-    pending: null,
+    pending: { delete: false, replace: [{ path: "i" }, { path: "j" }, { path: "k" }] },
   };
   const reviewed = prompter.reviewPlan({ ...plan(), skills: [heavy] });
   await press(stdin, "\r");
   await reviewed;
   const lines = lastFrame(text).split("\n");
   const row = lines.find((line) => line.includes("wian-skills-setup"));
-  assert.match(row, /take over\s+v1\.0\.0 -> v1\.1\.0\s+\+2 ~3 -1 · copy saved$/);
+  assert.match(row, /take over\s+v1\.0\.0 -> v1\.1\.0\s+\+2 ~3 -1 >1, saved, 3 waiting$/);
   for (const line of lines) assert.ok(line.length <= 80, line);
 });
 

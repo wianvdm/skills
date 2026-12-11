@@ -3438,17 +3438,13 @@ test("R41 global force lifts pace for every session, validates duration and repl
   assert.equal((await levelOf(first)).level, "off");
 });
 
-test("R41 retired settings warn once per key through command results", async () => {
+test("R41 unknown registry settings fail commands that load the registry", async () => {
   const env = fresh();
-  addSettings(env, "pools.md", { reserve_percent: "invalid-but-ignored", pace_reserve_gap: 100 });
+  addSettings(env, "pools.md", { reserve_percent: "not-a-number", pace_reserve_gap: 100 });
   const report = await run(["status"]);
-  assert.equal(report.exit, 0, report.error);
-  assert.deepEqual(report.result.warnings.filter((warning) => warning.includes("retired")), [
-    'pools.md: SETTINGS row "reserve_percent": retired; ignored',
-    'pools.md: SETTINGS row "pace_reserve_gap": retired; ignored',
-  ]);
-  assert.equal(report.result.settings.machine.reserve_percent, undefined);
-  assert.equal(report.result.settings.machine.pace_reserve_gap, undefined);
+  assert.equal(report.exit, 1);
+  assert.match(report.error, /pools\.md: SETTINGS row "reserve_percent": unknown setting/);
+  assert.match(report.error, /pools\.md: SETTINGS row "pace_reserve_gap": unknown setting/);
 });
 
 test("R41 overflow guard still waits when an earlier pool is full and pace force would overflow", async () => {
@@ -3542,15 +3538,12 @@ test("R50-5 pace wait includes earlier cap holders and uses their earlier expiry
   assert.deepEqual(waitRecord.pools, ["other"]);
 });
 
-test("R50-7 preset retired settings warn once per key through command results", async () => {
+test("R50-7 unknown preset settings fail commands that load the preset", async () => {
   const env = fresh();
   addSettings(env, "default.md", { pace_reserve_gap: 100 });
   const started = await run(["session", "start"]);
-  assert.equal(started.exit, 0, started.error);
-  const expected = ['default.md: SETTINGS row "pace_reserve_gap": retired; ignored'];
-  assert.deepEqual(started.result.warnings.filter((warning) => warning.includes("retired")), expected);
-  const report = await run(["status", "--session", started.result.session]);
-  assert.deepEqual(report.result.warnings.filter((warning) => warning.includes("retired")), expected);
+  assert.equal(started.exit, 1);
+  assert.match(started.error, /Preset "default" is invalid:[\s\S]*SETTINGS row "pace_reserve_gap": unknown setting/);
 });
 
 test("R50-8 an equal-level global override binds over pace and controls blocked timing", async () => {

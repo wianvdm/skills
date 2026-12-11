@@ -100,7 +100,7 @@ Global `status --text` displays these sections in output order when they have co
 - **approvals**: Active reserve approvals with `scope` (`machine` or `<session_id>`) and `until`.
 - **leases**: Live leases holding pool slots, showing `lease`, `task`, `session`, `alias`, `role`, `age`, and `expires`.
 - **sessions** and **session levels**: Listed sessions (holding a live lease or updated within 24 hours) with `preset`, `mode`, `paused` (`paused (<role>, <resume_at>)`), `updated`, `server`, and `leases`. The `session × pool` level matrix (`-` where a pool is absent from that session's preset) appears only in the global view (`!status all`).
-- **warnings**: Unreadable state, missing usage, retired settings, `<target> forced globally until <time>`, and other non-fatal warnings.
+- **warnings**: Unreadable state, missing usage, `<target> forced globally until <time>`, and other non-fatal warnings.
 
 ### Level legend
 
@@ -244,7 +244,7 @@ Session results: start returns `{session, header, args, preset, preset_source, m
 
 ## Settings
 
-Thresholds, lease TTLs, the cheap-session share, the MCP wait budget, trivial-task rules and `pace_ahead` have built-in defaults. Optional `pools.md` settings override them; presets may override preset-scoped keys. Retired `reserve_percent` and `pace_reserve_gap` rows load with warnings and have no effect. Keys, rules and precedence: [references/maintain.md](references/maintain.md).
+Thresholds, lease TTLs, the cheap-session share, the MCP wait budget, trivial-task rules and `pace_ahead` have built-in defaults. Optional `pools.md` settings override them; presets may override preset-scoped keys. Keys, rules and precedence: [references/maintain.md](references/maintain.md).
 
 ## Adding a preset or adapter
 

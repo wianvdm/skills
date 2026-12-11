@@ -94,7 +94,7 @@ Preset-scoped keys (registry default; a preset file may carry its own `SETTINGS`
 | `trivial_ledger` | `keep` | `keep` or `skip`; whether a trivial writer gets a ledger entry (read-only dispatches stay unledgered either way) |
 | `pace_ahead` | `ask` | `ask`, `fallback`, `wait` or `force`; action when pace turns a pool off |
 
-- Validation: unknown or duplicate keys, unsafe integers, out-of-range TTLs, other bad values and broken cross-rules are errors naming the file, row and rule, from `resolve.mjs` and every command that loads the registry or preset. Retired `reserve_percent` and `pace_reserve_gap` rows load with one warning per key; their values are ignored and excluded from validation and settings results.
+- Validation: unknown or duplicate keys, unsafe integers, out-of-range TTLs, other bad values and broken cross-rules are errors naming the file, row and rule, from `resolve.mjs` and every command that loads the registry or preset.
 - `wait_budget_s` precedence: `ORCHESTRATE_WAIT_MS` (tests) over this setting over the harness adapter `waitBudgetMs`; always capped at `toolTimeoutMs - 5000`.
 - `session start`, `session set --preset` and MCP `session` op `attach` return `settings` (the session preset's values, every key). `status` returns `settings` with only values that differ from the defaults, machine-wide and per listed session's preset; text prints one `settings: key=value ...` line.
 - Tune from evidence: the Phase 4 history report (waits, TTL use, trivial-task outcomes) is where tuning data comes from. Change one key, compare, keep or revert. The sampler reads `stale_minutes` for estimate learning and ignores other settings.
@@ -239,7 +239,7 @@ Adapter reading: `{ checked_at, windows: [{ id, used_percent, resets_at?, window
 - Stale: `now - checked_at > stale_minutes` (default 15) or an invalid `checked_at` → source `stale`, still applied, since usage only rises inside a window.
 - Thresholds are the machine-wide settings (see Settings); the numbers above are their defaults. `ADAPTER_TIMEOUT_MS 3000` is fixed.
 
-Pace labels: `below_floor` (clocked `projected < pace_floor_percent`), `ahead` (pace-ahead), else `on_pace`. `far_ahead` and `no_clock` are retired labels.
+Pace labels: `below_floor` (clocked `projected < pace_floor_percent`), `ahead` (pace-ahead), else `on_pace`.
 
 ## Pace-ahead actions
 

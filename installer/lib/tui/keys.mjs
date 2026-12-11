@@ -1,6 +1,8 @@
 export const KEY = Object.freeze({
   UP: "up",
   DOWN: "down",
+  PAGE_UP: "page-up",
+  PAGE_DOWN: "page-down",
   SPACE: "space",
   ENTER: "enter",
   BACK: "back",
@@ -17,6 +19,8 @@ const KEY_BY_CHUNK = new Map([
   ["\x1bOA", KEY.UP],
   ["\x1b[B", KEY.DOWN],
   ["\x1bOB", KEY.DOWN],
+  ["\x1b[5~", KEY.PAGE_UP],
+  ["\x1b[6~", KEY.PAGE_DOWN],
   [" ", KEY.SPACE],
   ["\r", KEY.ENTER],
   ["\n", KEY.ENTER],

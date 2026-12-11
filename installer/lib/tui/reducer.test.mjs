@@ -123,6 +123,38 @@ test("confirm ignores enter for submission and requires explicit y or n", () => 
   assert.deepEqual(reduce(initial, KEY.NO).outcome, { type: "submit", value: false });
 });
 
+test("item 20 repeat row toggles without submitting and answers retain the toggle", () => {
+  const screen = select({
+    repeatOffer: true,
+    initial: "b",
+    options: [...options, { value: "repeat", label: "Same answer for the remaining 2 skills", repeat: true }],
+  });
+  let state = initialState(screen);
+  state = reduce(reduce(state, KEY.DOWN), KEY.DOWN);
+  state = reduce(state, KEY.ENTER);
+  assert.equal(state.outcome, null);
+  assert.equal(state.applyToRemaining, true);
+  state = reduce(reduce(state, KEY.UP), KEY.UP);
+  assert.deepEqual(reduce(state, KEY.ENTER).outcome, { type: "submit", value: "b", repeat: true });
+});
+
+test("MUST 4 page keys scroll setup payload while arrows keep option focus", () => {
+  const screen = select({
+    scrollPayload: true,
+    payloadPageSize: 4,
+    lines: Array.from({ length: 20 }, (_, index) => `line ${index}`),
+  });
+  let state = initialState(screen);
+  state = reduce(state, KEY.PAGE_DOWN);
+  assert.equal(state.payloadCursor, 3);
+  assert.equal(state.cursor, 0);
+  state = reduce(state, KEY.PAGE_UP);
+  assert.equal(state.payloadCursor, 0);
+  state = reduce(state, KEY.DOWN);
+  assert.equal(state.cursor, 1);
+  assert.equal(state.payloadCursor, 0);
+});
+
 test("notice submits continue and cannot go back", () => {
   const screen = { kind: "notice", title: "Done", lines: ["Finished."], back: false };
   const initial = initialState(screen);

@@ -1,6 +1,7 @@
 const ANSI_PATTERN = /\x1b\[[0-?]*[ -/]*[@-~]/g;
 const ELLIPSIS = "...";
 const COLUMN_GAP = "  ";
+const PAYLOAD_OVERFLOW_ROWS = 2;
 
 function characterWidth(character) {
   const point = character.codePointAt(0);
@@ -75,19 +76,25 @@ function wrapText(text, width) {
 
 function contentLine(line) {
   if (typeof line === "string") return { text: line, tone: null };
-  return { text: line.text, tone: line.tone ?? null };
+  return { text: line.text, tone: line.tone ?? null, command: line.command === true };
 }
 
 function headerLines(header) {
   if (!header) return [];
+  const command = header.command ?? "skills installer";
+  const activity = [command, header.stepName].filter(Boolean).join(" · ");
+  const first = header.step === null || header.step === undefined
+    ? activity
+    : `${command} · step ${header.step} of ${header.steps} · ${header.stepName}`;
   return [
-    { text: `skills installer · step ${header.step} of ${header.steps} · ${header.stepName}`, tone: "heading" },
+    { text: first, tone: "heading" },
     { text: `target ${header.target} · source ${header.source}`, tone: "dim" },
   ];
 }
 
 function footerText(state) {
   const { screen } = state;
+  if (screen.footer) return screen.footer;
   if (screen.kind === "checkbox") {
     return `up/down move · space toggle · a all/none · enter continue${screen.back === false ? "" : " · esc back"} · q quit`;
   }
@@ -106,22 +113,33 @@ function optionLine(screen, state, index) {
   const option = screen.options[index];
   const focused = index === state.cursor;
   const marker = focused ? ">" : " ";
-  const checkbox = screen.kind === "checkbox" ? ` [${state.checked.includes(option.value) ? "x" : " "}]` : "";
+  const checked = screen.kind === "checkbox" ? state.checked.includes(option.value) : state.applyToRemaining;
+  const checkbox = screen.kind === "checkbox" || option.repeat ? ` [${checked ? "x" : " "}]` : "";
   return {
     text: `${marker}${checkbox} ${option.label}`,
     tone: focused ? "selected" : option.tone ?? null,
   };
 }
 
-function focusedDetail(screen, state, columns) {
-  const option = screen.options[state.cursor];
+function optionDetail(option, columns) {
   if (!option?.detail) return [];
   return wrapText(option.detail, Math.max(1, columns - 4)).map((line) => ({ text: `    ${line}`, tone: "dim" }));
 }
 
+function allOptionLines(screen, state, columns) {
+  return screen.options.flatMap((option, index) => [
+    optionLine(screen, state, index),
+    ...optionDetail(option, columns),
+  ]);
+}
+
 function optionLines({ screen, state, columns, available }) {
   if (screen.options.length === 0) return [];
-  const detail = focusedDetail(screen, state, columns);
+  if (screen.showAllDetails) {
+    const all = allOptionLines(screen, state, columns);
+    if (all.length <= available) return all;
+  }
+  const detail = optionDetail(screen.options[state.cursor], columns);
   const visibleDetail = detail.slice(0, Math.max(0, available - 1));
   const count = Math.max(1, available - visibleDetail.length);
   const maxStart = Math.max(0, screen.options.length - count);
@@ -167,7 +185,7 @@ function staticBody(state, available) {
 }
 
 function styledLine(line, columns, palette) {
-  const text = fitLine(line.text, columns);
+  const text = line.noTruncate ? line.text : fitLine(line.text, columns);
   if (line.tone && typeof palette[line.tone] === "function") return palette[line.tone](text);
   return text;
 }
@@ -202,12 +220,77 @@ function clipExtraLines(deferred, payload, available) {
   return { deferred: visibleDeferred, payload: [marker, ...visiblePayload] };
 }
 
-export function renderFrame({ header, state, deferredLines = [], columns, rows, palette }) {
+function payloadMaxStart(lineCount, available) {
+  if (lineCount <= available || available <= 0) return 0;
+  if (available < 3) return lineCount - available;
+  return lineCount - available + 1;
+}
+
+function payloadWindow(lines, available, cursor) {
+  if (lines.length <= available) return lines;
+  if (available <= 0) return [];
+  const maxStart = payloadMaxStart(lines.length, available);
+  const start = Math.min(cursor, maxStart);
+  if (available < 3) return lines.slice(start, start + available);
+  const above = start > 0;
+  const below = start < maxStart;
+  const count = available - Number(above) - Number(below);
+  const end = start + count;
+  return [
+    ...(above ? [moreLine(start)] : []),
+    ...lines.slice(start, end),
+    ...(below ? [moreLine(lines.length - end)] : []),
+  ];
+}
+
+function wrapPayloadLine(line, columns) {
+  if (line.command) return splitWideToken(line.text, Math.max(1, columns));
+  const indent = line.text.match(/^\s*/)[0];
+  const width = Math.max(1, columns - visibleWidth(indent));
+  return wrapText(line.text, width).map((text) => `${indent}${text}`);
+}
+
+function wrappedPayload(screen, columns) {
+  return (screen.lines ?? []).map(contentLine).flatMap((line) => {
+    if (!screen.scrollPayload) return [line];
+    if (!line.text) return [{ ...line, noTruncate: true }];
+    return wrapPayloadLine(line, columns).map((text) => ({ ...line, text, noTruncate: true }));
+  });
+}
+
+function scrollPayloadLayout({ header, state, deferredLines, columns, rows }) {
   const heading = headerLines(header);
   const title = [{ text: state.screen.title, tone: "bold" }];
   if (state.screen.prompt !== undefined) title.push({ text: state.screen.prompt, tone: null });
   const deferred = deferredLines.map(contentLine);
-  const payload = state.screen.kind === "select" ? (state.screen.lines ?? []).map(contentLine) : [];
+  const after = [];
+  if (state.error) after.push({ text: state.error, tone: "error" });
+  after.push({ text: footerText(state), tone: "dim" });
+  const fullBody = optionLines({ screen: state.screen, state, columns, available: rows });
+  const availablePayload = Math.max(0, rows - heading.length - title.length - deferred.length - fullBody.length - after.length);
+  return { heading, title, deferred, after, fullBody, availablePayload, payload: wrappedPayload(state.screen, columns) };
+}
+
+export function payloadScrollMetrics({ screen, header, deferredLines = [], columns, rows }) {
+  const state = { screen, cursor: 0, checked: [], applyToRemaining: false, error: null };
+  const { payload, availablePayload } = scrollPayloadLayout({ header, state, deferredLines, columns, rows });
+  const pageSize = Math.max(1, Math.min(availablePayload, availablePayload - PAYLOAD_OVERFLOW_ROWS));
+  return { pageSize, maxStart: payloadMaxStart(payload.length, availablePayload) };
+}
+
+export function renderFrame({ header, state, deferredLines = [], columns, rows, palette }) {
+  if (state.screen.scrollPayload) {
+    const layout = scrollPayloadLayout({ header, state, deferredLines, columns, rows });
+    const visiblePayload = payloadWindow(layout.payload, layout.availablePayload, state.payloadCursor);
+    return [
+      ...layout.heading, ...layout.deferred, ...layout.title, ...visiblePayload, ...layout.fullBody, ...layout.after,
+    ].slice(0, rows).map((line) => styledLine(line, columns, palette));
+  }
+  const heading = headerLines(header);
+  const title = [{ text: state.screen.title, tone: "bold" }];
+  if (state.screen.prompt !== undefined) title.push({ text: state.screen.prompt, tone: null });
+  const deferred = deferredLines.map(contentLine);
+  const payload = state.screen.kind === "select" ? wrappedPayload(state.screen, columns) : [];
   const after = [];
   if (state.error) after.push({ text: state.error, tone: "error" });
   after.push({ text: footerText(state), tone: "dim" });

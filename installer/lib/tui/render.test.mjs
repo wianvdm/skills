@@ -225,6 +225,19 @@ test("select screens render setup payload lines inside the frame", () => {
   ]);
 });
 
+test("scrollable prose payload wraps at word boundaries", () => {
+  const screen = {
+    kind: "select",
+    title: "Setup",
+    prompt: "External setup is absent.",
+    lines: ["Keep this prose wrapping at word boundaries"],
+    options: [{ value: "skip", label: "Skip" }],
+    scrollPayload: true,
+  };
+  const lines = frame(screen, initialState(screen), { columns: 20, rows: 12 });
+  assert.deepEqual(lines.slice(4, 7), ["Keep this prose", "wrapping at word", "boundaries"]);
+});
+
 test("setup payload overflow keeps the selected option and footer visible", () => {
   const screen = {
     kind: "select",

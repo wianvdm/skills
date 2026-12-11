@@ -105,6 +105,25 @@ test("interactive conflict and adoption choices apply their selected updates", a
   assert.match(result.stdout, /beta: applied/);
 });
 
+test("numbered fallback asks separately for two adoption decisions", async (t) => {
+  const { box, run } = await fixture(t, {
+    alpha: { version: "v1.0.0", files: { "a.txt": "alpha released" } },
+    beta: { version: "v1.0.0", files: { "b.txt": "beta released" } },
+  });
+  write(box.target, "alpha/SKILL.md", read(box.repo, "skills/alpha/SKILL.md"));
+  write(box.target, "alpha/a.txt", "alpha mine");
+  write(box.target, "beta/SKILL.md", read(box.repo, "skills/beta/SKILL.md"));
+  write(box.target, "beta/b.txt", "beta mine");
+
+  const result = await run(["install", "--all"], { answers: ["1", "2", "yes"] });
+
+  assert.equal(result.exit, 1, result.stderr);
+  assert.equal(result.stdout.match(/What should happen to your copy\?/g)?.length, 2);
+  assert.equal(read(box.target, "alpha/a.txt"), "alpha released");
+  assert.equal(read(box.target, "beta/b.txt"), "beta mine");
+  assert.deepEqual(Object.keys(record(box).skills), ["alpha"]);
+});
+
 test("a declined downgrade skips only that skill and later major prompts still apply", async (t) => {
   const { box, run } = await fixture(t, {
     alpha: { version: "v2.0.0", files: { "a.txt": "alpha two" } },

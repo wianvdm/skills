@@ -9,7 +9,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { acquireLock } from "./lib/lock.mjs";
 import { createSnapshot } from "./lib/snapshot.mjs";
 import {
-  makeCliFixture as fixture, read, readInstalledRecord as record, write,
+  makeCliFixture as fixture, read, readInstalledRecord as record, replaceSource, write,
 } from "./test-support.mjs";
 
 const SETTLE_MS = 60;
@@ -118,7 +118,7 @@ function selectAllAndReview() {
 }
 
 function confirmInstall() {
-  return [...selectAllAndReview(), { text: "Apply this plan?", key: "y" }];
+  return [...selectAllAndReview(), { text: "Apply this plan to", key: "y" }];
 }
 
 function assertRestored(result) {
@@ -151,10 +151,10 @@ test("a full TUI install walk applies only after explicit y and NO_COLOR emits n
   assert.equal(result.exit, 0, result.stderr);
   assert.equal(read(box.target, "alpha/a.txt"), "a");
   assert.deepEqual(Object.keys(record(box).skills), ["alpha"]);
-  assert.match(result.output, /step 2 of 7 · Skills/);
-  assert.match(result.output, /step 4 of 7 · Plan review/);
-  assert.match(result.output, /step 5 of 7 · Confirm/);
-  assert.match(result.output, /step 6 of 7 · Apply/);
+  assert.match(result.output, /Install · step 1 of 4 · Skills/);
+  assert.match(result.output, /Install · step 3 of 4 · Plan/);
+  assert.match(result.output, /Install · step 4 of 4 · Confirm/);
+  assert.match(result.output, /Install · Applying/);
   assert.match(result.output, /alpha: applied/);
   assert.doesNotMatch(result.output, /\x1b\[[0-9;]*m/);
   assertRestored(result);
@@ -167,8 +167,8 @@ test("enter alone on confirm neither applies nor submits", async (t) => {
   const { box, run } = await fixture(t);
   const result = await drive(run, ["install"], [
     ...selectAllAndReview(),
-    { text: "Apply this plan?", key: ENTER },
-    { text: "Press y to confirm or n to decline.", key: "n" },
+    { text: "Apply this plan to", key: ENTER },
+    { text: "! Press y to apply or n to cancel.", key: "n" },
   ]);
   assert.equal(result.exit, 1, result.stderr);
   assert.match(result.output, /Not applied/);
@@ -298,13 +298,13 @@ test("escape from Decisions returns to Skills and displays option consequences",
   const result = await drive(run, ["install"], [
     { text: "Select at least one skill.", key: "a" },
     { text: "[x] alpha", key: ENTER },
-    { text: "Snapshot and adopt this skill?", key: "\x1b[A" },
-    { text: "Snapshot local files, then adopt the released files.", key: ESC },
+    { text: "What should happen to your copy?", key: "\x1b[A" },
+    { text: "Your copy is kept as a saved copy you can put back with Restore.", key: ESC },
     { text: "Select at least one skill.", key: "q" },
   ]);
   assert.equal(result.exit, INTERRUPTED_EXIT, result.stderr);
-  assert.match(result.output, /Snapshot local files, then adopt the released files/);
-  assert.match(result.output, /Leave this skill unmanaged and change no files/);
+  assert.match(result.output, /Your copy is kept as a saved copy you can put back with Restore/);
+  assert.match(result.output, /Nothing changes\. alpha stays untracked and gets no updates/);
   assert.equal(read(box.target, "alpha/a.txt"), "mine");
   assert.equal(fs.existsSync(path.join(box.target, ".skills-install.json")), false);
   assert.equal(fs.existsSync(path.join(box.stateDir, "lock")), false);
@@ -328,7 +328,7 @@ test("escape from Confirm returns to Plan review without writes", async (t) => {
   const { box, run } = await fixture(t);
   const result = await drive(run, ["install"], [
     ...selectAllAndReview(),
-    { text: "Apply this plan?", key: ESC },
+    { text: "Apply this plan to", key: ESC },
     { text: "Plan review", key: "q" },
   ]);
   assert.equal(result.exit, INTERRUPTED_EXIT, result.stderr);
@@ -362,7 +362,7 @@ for (const keyName of ["q", "ctrl-c"]) {
     const result = await drive(run, ["install"], [
       { text: "Select at least one skill.", key: "a" },
       { text: "[x] alpha", key: ENTER },
-      { text: "Snapshot and adopt this skill?", key },
+      { text: "What should happen to your copy?", key },
     ]);
     assert.equal(result.exit, INTERRUPTED_EXIT, result.stderr);
     assert.equal(read(box.target, "alpha/a.txt"), "mine");
@@ -387,7 +387,7 @@ for (const keyName of ["q", "ctrl-c"]) {
     const { box, run } = await fixture(t);
     const result = await drive(run, ["install"], [
       ...selectAllAndReview(),
-      { text: "Apply this plan?", key },
+      { text: "Apply this plan to", key },
     ]);
     assert.equal(result.exit, INTERRUPTED_EXIT, result.stderr);
     assertNoInstall(box);
@@ -427,6 +427,66 @@ test("q after the first Apply operation rolls back and removes the new empty ski
   ]);
   assert.equal(result.exit, INTERRUPTED_EXIT, result.stderr);
   assertNoInstall(box, result.output);
+  assertRestored(result);
+});
+
+test("MUST 1 adoption decisions explain files, labels, defaults, and every consequence", async (t) => {
+  const { run } = await adoptionFixture(t);
+  const result = await drive(run, ["install", "--all"], [
+    { text: "Decision 1 of 1 · alpha", key: "q" },
+  ]);
+  assert.equal(result.exit, INTERRUPTED_EXIT, result.stderr);
+  assert.match(result.output, /Install · step 2 of 4 · Decide/);
+  assert.match(result.output, /~ a\.txt/);
+  assert.match(result.output, /What should happen to your copy\?/);
+  assert.match(result.output, /Save my copy, then install v1\.0\.0/);
+  assert.match(result.output, /Your copy is kept as a saved copy you can put back with Restore\./);
+  assert.match(result.output, /Leave it as it is[^\n]*\(default\)/);
+  assert.match(result.output, /Nothing changes\. alpha stays untracked and gets no updates\./);
+  assertRestored(result);
+});
+
+test("MUST 1 conflict decisions name the new version and show every consequence", async (t) => {
+  const { box, run } = await fixture(t);
+  assert.equal((await run(["install", "--all", "--apply"])).exit, 0);
+  write(box.target, "alpha/a.txt", "mine");
+  replaceSource(box, { alpha: { version: "v1.1.0", files: { "a.txt": "new" } } });
+  const result = await drive(run, ["install", "--all"], [
+    { text: "Decision 1 of 1 · alpha", key: "q" },
+  ]);
+  assert.equal(result.exit, INTERRUPTED_EXIT, result.stderr);
+  assert.match(result.output, /Install · step 2 of 4 · Decide/);
+  assert.match(result.output, /~ a\.txt/);
+  assert.match(result.output, /Use the new version \(my changes are overwritten\)/);
+  assert.match(result.output, /released v1\.1\.0 files replace your edited files/);
+  assert.match(result.output, /Save my copy, then update/);
+  assert.match(result.output, /Keep my files \(skip this update\)[^\n]*\(default\)/);
+  assert.match(result.output, /Nothing changes\. Your edited files stay and this update is skipped\./);
+  assertRestored(result);
+});
+
+test("item 20 applies one repeated answer per remaining skill", async (t) => {
+  const { box, run } = await fixture(t, {
+    alpha: { version: "v1.0.0", files: { "a.txt": "alpha" } },
+    beta: { version: "v1.0.0", files: { "b.txt": "beta" } },
+  });
+  write(box.target, "alpha/SKILL.md", read(box.repo, "skills/alpha/SKILL.md"));
+  write(box.target, "alpha/a.txt", "alpha mine");
+  write(box.target, "beta/SKILL.md", read(box.repo, "skills/beta/SKILL.md"));
+  write(box.target, "beta/b.txt", "beta mine");
+  const result = await drive(run, ["install", "--all"], [
+    { text: "Decision 1 of 2 · alpha", key: DOWN },
+    { text: "Same answer for the remaining 1 skill", key: " " },
+    { text: "[x] Same answer for the remaining 1 skill", key: "\x1b[A" },
+    { text: "Leave it as it is", key: "\x1b[A" },
+    { text: "Save my copy, then install v1.0.0", key: ENTER },
+    { text: "Plan review", key: ENTER },
+    { text: "Apply this plan to", key: "y" },
+  ]);
+  assert.equal(result.exit, 0, result.stderr);
+  assert.equal(read(box.target, "alpha/a.txt"), "alpha");
+  assert.equal(read(box.target, "beta/b.txt"), "beta");
+  assert.deepEqual(Object.keys(record(box).skills), ["alpha", "beta"]);
   assertRestored(result);
 });
 

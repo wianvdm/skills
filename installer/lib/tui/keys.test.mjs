@@ -9,6 +9,8 @@ test("every supported key decodes from strings and buffers", () => {
     ["\x1bOA", KEY.UP],
     ["\x1b[B", KEY.DOWN],
     ["\x1bOB", KEY.DOWN],
+    ["\x1b[5~", KEY.PAGE_UP],
+    ["\x1b[6~", KEY.PAGE_DOWN],
     [" ", KEY.SPACE],
     ["\r", KEY.ENTER],
     ["\n", KEY.ENTER],

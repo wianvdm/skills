@@ -453,13 +453,26 @@ function decisionKey(flag) {
   }[flag];
 }
 
-function decisionConsequence(flag, option) {
+function decisionLabel(skill, option) {
+  const version = skill.version.to ?? "the new version";
+  const labels = {
+    snapshot: `Save my copy, then install ${version}`,
+    leave: "Leave it as it is",
+    override: "Use the new version (my changes are overwritten)",
+    "save-mine": "Save my copy, then update",
+    "keep-mine": "Keep my files (skip this update)",
+  };
+  return labels[option] ?? option;
+}
+
+function decisionConsequence(flag, option, skill) {
+  const version = skill.version.to ?? "the new version";
   const consequences = {
-    snapshot: "Snapshot local files, then adopt the released files.",
-    leave: "Leave this skill unmanaged and change no files.",
-    override: "Replace conflicting local files with released files.",
-    "save-mine": "Pin a snapshot of local files, then apply released files.",
-    "keep-mine": "Keep local files and hold released replacements as pending.",
+    snapshot: "Your copy is kept as a saved copy you can put back with Restore.",
+    leave: `Nothing changes. ${skill.name} stays untracked and gets no updates.`,
+    override: `The released ${version} files replace your edited files.`,
+    "save-mine": "Your copy is kept as a saved copy you can put back with Restore.",
+    "keep-mine": "Nothing changes. Your edited files stay and this update is skipped.",
     skip: "Skip this skill and leave its files unchanged.",
     "leave-setup": "Remove managed files but leave external setup registered.",
   };
@@ -475,19 +488,62 @@ function decisionConsequence(flag, option) {
   return actions[flag] ?? "Apply this decision to the current plan.";
 }
 
-async function recordInteractiveDecision({ skill, prompter, currentDecisions }) {
+function decisionQuestion(skill) {
+  if (skill.needs.flag === "--adopt") return "What should happen to your copy?";
+  if (skill.needs.flag === "--on-conflict") return "What should happen to your edited files?";
+  return skill.needs.question;
+}
+
+function plural(count) {
+  return count === 1 ? "" : "s";
+}
+
+function decisionLines(skill) {
+  const files = skill.conflicts ?? [];
+  const version = skill.version.to ?? "the new version";
+  const lines = [];
+  if (skill.needs.flag === "--adopt") {
+    lines.push(`${skill.name} is already in your skills folder, but this installer did not put it there.`);
+    lines.push(`${files.length} file${plural(files.length)} differ${files.length === 1 ? "s" : ""} from the released ${version}:`);
+  } else if (skill.needs.flag === "--on-conflict") {
+    lines.push(`Your edited files conflict with the new version (${version}):`);
+  }
+  lines.push(...files.map((file) => ({ text: `  ~ ${file}`, tone: "warn" })));
+  return lines;
+}
+
+function recordDecision({ skill, answer, currentDecisions }) {
   const key = decisionKey(skill.needs.flag);
-  const options = skill.needs.options.map((option) => ({
-    value: option,
-    label: option,
-    consequence: decisionConsequence(skill.needs.flag, option),
-  }));
-  const answer = await prompter.choose(`${skill.name}: ${skill.needs.question}`, options, skill.needs.default);
-  if (answer === BACK) return { back: true };
   const booleanDecision = ["allowDowngrade", "allowMajor", "evenIfBusy", "convertLinks", "repair", "allowCrossVersion"].includes(key);
   const value = booleanDecision ? !["skip", "leave"].includes(answer) : answer;
   currentDecisions.perSkill[skill.name] = { ...currentDecisions.perSkill[skill.name], [key]: value };
-  return { back: false, declined: booleanDecision && !value };
+  return booleanDecision && !value;
+}
+
+async function recordInteractiveDecision({ skill, prompter, currentDecisions, position, total, remaining }) {
+  const options = skill.needs.options.map((option) => ({
+    value: option,
+    label: `${decisionLabel(skill, option)}${option === skill.needs.default ? " (default)" : ""}`,
+    consequence: decisionConsequence(skill.needs.flag, option, skill),
+  }));
+  if (remaining > 0 && prompter.isTui) {
+    options.push({
+      value: "repeat",
+      label: `Same answer for the remaining ${remaining} skill${plural(remaining)}`,
+      repeat: true,
+    });
+  }
+  const question = decisionQuestion(skill);
+  const answer = await prompter.choose(prompter.isTui ? question : `${skill.name}: ${question}`, options, {
+    initial: skill.needs.default,
+    title: `Decision ${position} of ${total} · ${skill.name}`,
+    lines: decisionLines(skill),
+    repeatCount: remaining,
+  });
+  if (answer === BACK) return { back: true };
+  const value = typeof answer === "object" ? answer.value : answer;
+  const declined = recordDecision({ skill, answer: value, currentDecisions });
+  return { back: false, declined, answer: value, repeat: typeof answer === "object" && answer.repeat === true };
 }
 
 function skipDeclinedGates(plan, declinedNames) {
@@ -502,8 +558,16 @@ function skipDeclinedGates(plan, declinedNames) {
   return { ...skipped, fingerprint: fingerprint(skipped, skipped.target) };
 }
 
+function applyRepeatedAnswer({ skills, answer, currentDecisions, declinedNames }) {
+  for (const skill of skills) {
+    const declined = recordDecision({ skill, answer, currentDecisions });
+    if (declined) declinedNames.add(skill.name.toLowerCase());
+  }
+}
+
 async function resolveInteractiveDecisions({ plan, prompter, rebuild, decisions }) {
   let current = plan;
+  let answered = 0;
   const declinedNames = new Set();
   const currentDecisions = structuredClone(decisions);
   currentDecisions.perSkill = {};
@@ -511,13 +575,22 @@ async function resolveInteractiveDecisions({ plan, prompter, rebuild, decisions 
   for (let attempts = 0; attempts < maxAttempts; attempts += 1) {
     const pending = current.skills.filter((skill) => skill.needs && decisionKey(skill.needs.flag));
     if (pending.length === 0) return current;
-    for (const skill of pending) {
-      const { back, declined } = await recordInteractiveDecision({ skill, prompter, currentDecisions });
-      if (back) return BACK;
-      if (declined) declinedNames.add(skill.name.toLowerCase());
-      if (!declined) current = rebuild(currentDecisions);
-      current = skipDeclinedGates(current, declinedNames);
+    const skill = pending[0];
+    const repeatable = ["--adopt", "--on-conflict"].includes(skill.needs.flag);
+    const repeated = repeatable ? pending.slice(1).filter((candidate) => candidate.needs.flag === skill.needs.flag) : [];
+    const outcome = await recordInteractiveDecision({
+      skill, prompter, currentDecisions,
+      position: answered + 1, total: answered + pending.length, remaining: repeated.length,
+    });
+    if (outcome.back) return BACK;
+    answered += 1;
+    if (outcome.declined) declinedNames.add(skill.name.toLowerCase());
+    if (outcome.repeat) {
+      applyRepeatedAnswer({ skills: repeated, answer: outcome.answer, currentDecisions, declinedNames });
+      answered += repeated.length;
     }
+    current = rebuild(currentDecisions);
+    current = skipDeclinedGates(current, declinedNames);
   }
   return current;
 }
@@ -539,13 +612,25 @@ function resultWithSetup(result, setup) {
   return { ...result, setup, notices: [...(result.notices ?? [])] };
 }
 
+function positionedSetupPrompt(ask, stepIds) {
+  return (payload) => {
+    const index = stepIds.indexOf(payload.step.id);
+    return ask({
+      ...payload,
+      setupIndex: index < 0 ? 1 : index + 1,
+      setupCount: Math.max(1, stepIds.length),
+    });
+  };
+}
+
 async function removeSetup({ plan, context, flags, env, interactive, prompter }) {
   const setup = {};
   let exit = 0;
   for (const skill of plan.skills) {
     if (skill.action !== "remove") continue;
     const sourceSkill = sourceSkillNamed(context.source, skill.name);
-    const ask = flags.leaveSetup ? async () => "leave" : interactive ? prompter.ask : null;
+    const stepIds = Object.keys(recordEntryNamed(context.record, skill.name)?.setup?.applied ?? {});
+    const ask = flags.leaveSetup ? async () => "leave" : interactive ? positionedSetupPrompt(prompter.ask, stepIds) : null;
     const outcome = await runSetup({
       skill: skill.name, sourceSkill, entry: recordEntryNamed(context.record, skill.name), mode: "remove",
       target: context.target.skillsDir, configDir: context.target.configDir, env, ask,
@@ -622,10 +707,11 @@ async function installSetup({ plan, applied, context, env, interactive, prompter
     const mode = setupMode(skill, result);
     const sourceSkill = sourceSkillNamed(context.source, skill.name);
     if (!mode || !sourceSkill) continue;
+    const stepIds = (sourceSkill.setup?.steps ?? []).filter((step) => step.type === "external").map((step) => step.id);
     const outcome = await runSetup({
       skill: skill.name, sourceSkill, entry: recordEntryNamed(record, skill.name), mode,
       target: context.target.skillsDir, configDir: context.target.configDir, env,
-      ask: interactive ? prompter.ask : null,
+      ask: interactive ? positionedSetupPrompt(prompter.ask, stepIds) : null,
     });
     setup[skill.name] = outcome;
     exit = Math.max(exit, outcome.exit);
@@ -829,7 +915,8 @@ async function runConfigure({ flags, env, cwd, reporter, prompter, interactive }
   if (!name) {
     const installed = Object.keys(record.skills);
     if (installed.length === 0) throw new CliError(2, "configure requires an installed skill.");
-    name = await prompter.choose("Choose a skill to configure.", installed, installed[0]);
+    const stepName = `${SKILL_OPTION[0].toUpperCase()}${SKILL_OPTION.slice(1)}`;
+    name = await prompter.choose("Choose a skill to configure.", installed, { initial: installed[0], stepName });
     if (name === BACK) return BACK;
   }
   const source = loadSource({ repoRoot: flags.source ? path.resolve(cwd, flags.source) : REPOSITORY_ROOT });
@@ -857,7 +944,7 @@ async function chooseInteractiveSnapshot({ flags, target, prompter }) {
     label: `${snapshot.skill}/${snapshot.id}`,
     consequence: `${snapshot.created_at}; ${snapshot.pinned ? "pinned" : "unpinned"}; ${snapshot.bytes} bytes`,
   }));
-  return prompter.choose("Choose a snapshot to restore.", ids, ids[0].value);
+  return prompter.choose("Choose a snapshot to restore.", ids, { initial: ids[0].value, stepName: "Snapshot" });
 }
 
 async function reportCommandResult({ interactive, reporter, prompter, plan, result }) {
@@ -1024,7 +1111,7 @@ async function runWriteCommand(options) {
             return plan.exit;
           }
           if (plannedWork) {
-            const confirmed = await prompter.confirm("Apply this plan?");
+            const confirmed = await prompter.confirm("Apply this plan?", { plan });
             if (confirmed === BACK) continue reviewLoop;
             if (!confirmed) {
               if (reporter.json) reporter.plan(plan, null, { includePlan: false });
@@ -1128,6 +1215,7 @@ export async function main(argv = process.argv.slice(2), options = {}) {
         showInitialStatus = false;
       }
       const command = requestedCommand ?? (interactive ? await prompter.selectCommand() : "status");
+      prompter?.setContext({ command });
       if (command === "sandbox") {
         prompter?.close();
         prompter = null;

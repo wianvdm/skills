@@ -150,6 +150,105 @@ test("enter alone does not confirm and n declines", async (t) => {
   assert.equal(await confirmed, false);
 });
 
+test("MUST 7 apply confirm names command, target, plan rows, and explicit keys", async (t) => {
+  const { stdin, prompter, text } = fixture(t);
+  prompter.setContext({ command: "install" });
+  const confirmed = prompter.confirm("Apply this plan?", { plan: plan() });
+  await press(stdin, "\r");
+  const frame = text().split("\x1b[H\x1b[2J").at(-1);
+  assert.match(frame, /Install · step 4 of 4 · Confirm/);
+  assert.match(frame, /Apply this plan to C:\/tmp\/skills\?/);
+  assert.match(frame, /install\s+alpha\s+1 new file; 1 file replaced/);
+  assert.match(frame, /y\s+Apply now/);
+  assert.match(frame, /n\s+Cancel, change nothing/);
+  assert.match(frame, /esc\s+Back to the plan/);
+  assert.match(frame, /! Press y to apply or n to cancel\./);
+  assert.match(frame, /y apply · n cancel · esc back · q quit/);
+  assert.doesNotMatch(frame, /Enter alone does not confirm/);
+  await press(stdin, "n");
+  assert.equal(await confirmed, false);
+});
+
+test("remove confirm restates the remove verb, count, and target", async (t) => {
+  const { stdin, prompter, text } = fixture(t);
+  prompter.setContext({ command: "remove" });
+  const removePlan = { ...plan(), command: "remove" };
+  const confirmed = prompter.confirm("Apply this plan?", { plan: removePlan });
+  await press(stdin, "n");
+  assert.equal(await confirmed, false);
+  const frame = text().split("\x1b[H\x1b[2J").at(-1);
+  assert.match(frame, /Remove 1 skill from C:\/tmp\/skills\?/);
+  assert.doesNotMatch(frame, /Apply this plan to/);
+});
+
+test("MUST 4 setup scrolls complete commands without ellipsis", async (t) => {
+  const { stdin, stdout, prompter, text } = fixture(t);
+  stdout.columns = 80;
+  stdout.rows = 24;
+  prompter.setContext({ command: "install" });
+  const longPath = `C:/tmp/${"overflow-".repeat(18)}mcp.mjs`;
+  const answer = prompter.ask({
+    skill: "alpha",
+    step: { id: "register" },
+    setupIndex: 1,
+    setupCount: 1,
+    state: "absent",
+    detail: "Registration is missing.",
+    commands: [displayCommand(`claude mcp add orchestrate -- node '${longPath}' --harness claude-code`)],
+    undo: [displayCommand("claude mcp remove orchestrate -s user")],
+  });
+  await press(stdin, "\x1b[6~");
+  await press(stdin, "\x1b[6~");
+  const frame = text().split("\x1b[H\x1b[2J").at(-1);
+  assert.match(frame, /Install · Setup · 1 of 1 · alpha\/register/);
+  assert.match(frame, /Run this in another terminal\./);
+  assert.match(frame, /Undo:/);
+  assert.match(frame, /claude mcp remove orchestrate -s user/);
+  assert.match(frame, /pgup\/pgdn scroll/);
+  assert.match(frame, /I ran it, check again/);
+  assert.match(frame, /Skip for now\n\s+asked again next run/);
+  assert.match(frame, /Never ask again\n\s+recorded; this step stays off/);
+  assert.doesNotMatch(frame, /(?:Run|Undo):[^\n]*\.\.\./);
+  await press(stdin, "\x1b[B");
+  await press(stdin, "\r");
+  assert.equal(await answer, "skip");
+});
+
+test("setup paging shows all 40 payload lines and pages back from the clamped end", async (t) => {
+  const { stdin, stdout, prompter, text } = fixture(t);
+  stdout.columns = 80;
+  stdout.rows = 24;
+  prompter.setContext({ command: "install" });
+  const env = Object.fromEntries(Array.from({ length: 40 }, (_, index) => [
+    `SKILL_${String(index).padStart(2, "0")}`, `value_${index}`,
+  ]));
+  const answer = prompter.ask({
+    skill: "alpha",
+    step: { id: "register" },
+    state: "absent",
+    commands: [],
+    undo: [],
+    env,
+  });
+  const latestFrame = () => text().split("\x1b[H\x1b[2J").at(-1);
+  await delay(SETTLE_MS);
+  const frames = [latestFrame()];
+  for (let index = 0; index < 8; index += 1) {
+    await press(stdin, "\x1b[6~");
+    frames.push(latestFrame());
+  }
+  const paged = frames.join("\n");
+  for (let index = 0; index < 40; index += 1) {
+    assert.match(paged, new RegExp(`SKILL_${String(index).padStart(2, "0")}=value_${index}`));
+  }
+  const last = latestFrame();
+  await press(stdin, "\x1b[5~");
+  assert.notEqual(latestFrame(), last);
+  await press(stdin, "\x1b[B");
+  await press(stdin, "\r");
+  assert.equal(await answer, "skip");
+});
+
 test("setup command labels and wrapped lines fit the terminal and round-trip", async (t) => {
   const { stdin, stdout, prompter, text } = fixture(t);
   stdout.columns = 60;
@@ -166,8 +265,8 @@ test("setup command labels and wrapped lines fit the terminal and round-trip", a
   await press(stdin, "\x1b[B");
   await press(stdin, "\r");
   assert.equal(await answer, "skip");
-  assert.match(text(), /  run:\n/);
-  const printed = text().split("  run:\n")[1].split("\n  env:")[0].split("\n");
+  assert.match(text(), /  Run:\n/);
+  const printed = text().split("  Run:\n")[1].split("\n  env:")[0].split("\n");
   for (const line of printed) assert.ok(line.length <= stdout.columns, line);
   assert.deepEqual(tokenize(joinContinuation(printed, command.shell), command.shell), tokenize(command.text, command.shell));
   assert.match(text(), /env: ORCHESTRATE_STATE_DIR=C:\/tmp\/state/);
@@ -194,19 +293,39 @@ test("sandbox setup commands warn and print environment lines before the command
   assert.match(text(), /Sandbox C:\/tmp\/skills-sandbox-deadbeef: set the matching environment lines/);
   assert.match(text(), /\$env:CLAUDE_CONFIG_DIR = 'C:\/tmp\/skills-sandbox-deadbeef\/claude'/);
   assert.match(text(), /export DEMO_STATE_DIR='C:\/tmp\/skills-sandbox-deadbeef\/demo-state'/);
-  assert.ok(text().indexOf("PowerShell:") < text().indexOf("  run:"));
+  assert.ok(text().indexOf("PowerShell:") < text().indexOf("  Run:"));
 });
 
 test("escape on a non-navigable confirm shows a hint and only n declines", async (t) => {
   const { stdin, prompter, text } = fixture(t);
+  prompter.setContext({ command: "install" });
   const confirmed = prompter.confirm("Break the held lock?", { back: false });
   let settled = false;
   confirmed.finally(() => { settled = true; });
   await press(stdin, "\x1b");
   assert.equal(settled, false);
   assert.match(text(), /Back is not available on this screen/);
+  assert.match(text(), /Install · Confirm/);
+  assert.doesNotMatch(text(), /Install · step 4 of 4 · Confirm/);
   await press(stdin, "n");
   assert.equal(await confirmed, false);
+});
+
+test("update and restore decision headers omit duplicate step numbers", async (t) => {
+  const { stdin, prompter, text } = fixture(t);
+  prompter.setContext({ command: "update" });
+  let answer = prompter.choose("Choose.", ["alpha"], { initial: "alpha", stepName: "Decide" });
+  await press(stdin, "\r");
+  assert.equal(await answer, "alpha");
+  assert.match(text(), /Update · Decide/);
+  assert.doesNotMatch(text(), /Update · step 2 of 3 · Decide/);
+
+  prompter.setContext({ command: "restore" });
+  answer = prompter.choose("Choose.", ["alpha"], { initial: "alpha", stepName: "Decide" });
+  await press(stdin, "\r");
+  assert.equal(await answer, "alpha");
+  assert.match(text(), /Restore · Decide/);
+  assert.doesNotMatch(text(), /Restore · step 2 of 4 · Decide/);
 });
 
 test("sandbox is hidden inside a sandbox and status uses the aligned table", async (t) => {

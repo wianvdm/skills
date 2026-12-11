@@ -3,6 +3,9 @@ import { KEY } from "./keys.mjs";
 const CHECKBOX_EMPTY_ERROR = "Select at least one option.";
 const BACK_DISABLED_ERROR = "Back is not available on this screen.";
 const CONFIRM_ERROR = "Press y to confirm or n to decline.";
+const APPLY_CONFIRM_ERROR = "! Press y to apply or n to cancel.";
+const DEFAULT_PAYLOAD_PAGE_SIZE = 10;
+const PAGE_OVERLAP = 1;
 const SCROLL_SCREENS = new Set(["review", "confirm", "notice"]);
 
 function outcome(state, value) {
@@ -30,6 +33,23 @@ function move(state, delta) {
   const last = Math.max(0, count - 1);
   const cursor = Math.min(last, Math.max(0, state.cursor + delta));
   return { ...state, cursor, error: null };
+}
+
+function toggleRepeat(state) {
+  const selected = state.screen.options[state.cursor];
+  if (!selected?.repeat) return state;
+  return { ...state, applyToRemaining: !state.applyToRemaining, error: null };
+}
+
+function scrollPayload(state, direction) {
+  if (!state.screen.scrollPayload) return state;
+  const visibleLines = state.screen.payloadPageSize ?? DEFAULT_PAYLOAD_PAGE_SIZE;
+  const pageSize = Math.max(1, visibleLines - PAGE_OVERLAP);
+  const lineCount = state.screen.lines?.length ?? 0;
+  const maxStart = state.screen.payloadMaxStart ?? Math.max(0, lineCount - pageSize);
+  const next = state.payloadCursor + direction * pageSize;
+  const payloadCursor = Math.min(maxStart, Math.max(0, next));
+  return { ...state, payloadCursor, error: null };
 }
 
 function toggle(state) {
@@ -62,12 +82,15 @@ function submit(state) {
   if (screen.kind === "select") {
     const selected = screen.options[state.cursor];
     if (!selected) return state;
-    return outcome(state, { type: "submit", value: selected.value });
+    if (selected.repeat) return toggleRepeat(state);
+    const value = { type: "submit", value: selected.value };
+    if (screen.repeatOffer) value.repeat = state.applyToRemaining;
+    return outcome(state, value);
   }
   if (screen.kind === "review" || screen.kind === "notice") {
     return outcome(state, { type: "submit", value: "continue" });
   }
-  if (screen.kind === "confirm") return error(state, CONFIRM_ERROR);
+  if (screen.kind === "confirm") return error(state, screen.apply ? APPLY_CONFIRM_ERROR : CONFIRM_ERROR);
   return state;
 }
 
@@ -80,6 +103,8 @@ export function initialState(screen) {
     cursor: initial < 0 ? 0 : initial,
     checked,
     showDetail: false,
+    applyToRemaining: false,
+    payloadCursor: 0,
     error: null,
     outcome: null,
   };
@@ -95,7 +120,12 @@ export function reduce(state, key) {
   }
   if (key === KEY.UP) return move(state, -1);
   if (key === KEY.DOWN) return move(state, 1);
-  if (key === KEY.SPACE) return toggle(state);
+  if (key === KEY.PAGE_UP) return scrollPayload(state, -1);
+  if (key === KEY.PAGE_DOWN) return scrollPayload(state, 1);
+  if (key === KEY.SPACE) {
+    if (state.screen.kind === "select") return toggleRepeat(state);
+    return toggle(state);
+  }
   if (key === KEY.ALL) return toggleAll(state);
   if (key === KEY.ENTER) return submit(state);
   if (key === KEY.DETAIL && state.screen.kind === "review") {

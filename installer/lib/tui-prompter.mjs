@@ -1,7 +1,9 @@
 import { renderResult, renderStatus } from "./output.mjs";
 import { sandboxSetupLines } from "./sandbox.mjs";
 import { currentShellCommands, wrapCommand } from "./shell-command.mjs";
+import { MIN_COLUMNS, MIN_ROWS } from "./tui/color.mjs";
 import { decodeChunk, KEY } from "./tui/keys.mjs";
+import { payloadScrollMetrics } from "./tui/render.mjs";
 import { createTerminal } from "./tui/terminal.mjs";
 
 export const BACK = Symbol("back");
@@ -16,14 +18,14 @@ export const COMMAND_OPTIONS = [
   { value: "sandbox", label: "Sandbox", detail: "Create an isolated skills and state environment." },
 ];
 
-const COMMAND_STEP = 1;
-const SKILLS_STEP = 2;
-const DECISIONS_STEP = 3;
-const PLAN_STEP = 4;
-const CONFIRM_STEP = 5;
-const APPLY_STEP = 6;
-const SETUP_STEP = 7;
-const WIZARD_STEPS = 7;
+const FLOW_STEPS = {
+  install: { Skills: 1, Decide: 2, Plan: 3, Confirm: 4, total: 4 },
+  remove: { Skills: 1, Decide: 2, Plan: 3, Confirm: 4, total: 4 },
+  update: { Versions: 1, Decide: null, Plan: 2, Confirm: 3, total: 3 },
+  restore: { Skills: 1, Snapshot: 2, Decide: null, Plan: 3, Confirm: 4, total: 4 },
+  configure: { Skill: 1, Done: 2, total: 2 },
+  check: { Versions: 1, total: 1 },
+};
 const INTERRUPTED_EXIT = 130;
 
 export class TuiInterruptError extends Error {
@@ -41,6 +43,7 @@ function selectOption(option) {
     label: option.label ?? option.name,
     detail: option.consequence ?? option.detail,
     tone: option.tone,
+    repeat: option.repeat,
   };
 }
 
@@ -48,18 +51,26 @@ function commandWidth(stdout) {
   return stdout.columns === undefined ? Number.POSITIVE_INFINITY : stdout.columns - 1;
 }
 
+function commandPayloadLines(label, command, width) {
+  const wrapped = wrapCommand(command.text, { width, shell: command.shell });
+  return [`  ${label}:`, ...wrapped.map((text) => ({ text, command: true }))];
+}
+
+function plural(count) {
+  return count === 1 ? "" : "s";
+}
+
 function payloadLines(payload, stdout, env) {
   const lines = payload.detail ? [payload.detail] : [];
   if (payload.commands?.length || payload.undo?.length) {
     lines.push(...sandboxSetupLines(env, { width: commandWidth(stdout) }));
+    lines.push("Run this in another terminal.");
   }
   for (const command of currentShellCommands(payload.commands ?? [])) {
-    const wrapped = wrapCommand(command.text, { width: commandWidth(stdout), shell: command.shell });
-    lines.push("  run:", ...wrapped);
+    lines.push(...commandPayloadLines("Run", command, commandWidth(stdout)));
   }
   for (const command of currentShellCommands(payload.undo ?? [])) {
-    const wrapped = wrapCommand(command.text, { width: commandWidth(stdout), shell: command.shell });
-    lines.push("  undo:", ...wrapped);
+    lines.push(...commandPayloadLines("Undo", command, commandWidth(stdout)));
   }
   for (const [name, value] of Object.entries(payload.env ?? {})) lines.push(`  env: ${name}=${value}`);
   return lines;
@@ -121,9 +132,41 @@ function resultLines(result) {
   return renderResult(result).trimEnd().split("\n");
 }
 
+function fileCounts(skill) {
+  const counts = [];
+  const created = skill.ops.filter((operation) => operation.op === "create").length;
+  const replaced = skill.ops.filter((operation) => operation.op === "replace").length;
+  const deleted = skill.ops.filter((operation) => operation.op === "delete").length;
+  if (created) counts.push(`${created} new file${plural(created)}`);
+  if (replaced) counts.push(`${replaced} file${plural(replaced)} replaced`);
+  if (deleted) counts.push(`${deleted} file${plural(deleted)} deleted`);
+  if (skill.snapshots.length) counts.push("your copy saved");
+  return counts.join("; ") || "no file changes";
+}
+
+function confirmSkillLine(plan, skill) {
+  const actions = { adopt: "take over", hold: "keep", skip: "skip" };
+  const action = plan.command === "update" && skill.action === "install" ? "update" : actions[skill.action] ?? skill.action;
+  const ownFiles = plan.command === "remove" ? "; your own files stay" : "";
+  return `  ${action}    ${skill.name}    ${fileCounts(skill)}${ownFiles}`;
+}
+
+function setupOptions(undo) {
+  if (undo) return [
+    { value: "recheck", label: "I ran it, check again" },
+    { value: "leave", label: "Leave it registered" },
+    { value: "cancel", label: "Cancel" },
+  ];
+  return [
+    { value: "recheck", label: "I ran it, check again" },
+    { value: "skip", label: "Skip for now", consequence: "asked again next run" },
+    { value: "decline", label: "Never ask again", consequence: "recorded; this step stays off" },
+  ];
+}
+
 export function createTuiPrompter({ stdin, stdout, env, signal, onInterrupt }) {
   const terminal = createTerminal({ stdin, stdout, env, signal, onInterrupt });
-  let context = { target: "unknown", source: "unknown", sandboxId: null };
+  let context = { target: "unknown", source: "unknown", sandboxId: null, command: null };
   let progressLines = [];
   let closed = false;
 
@@ -137,27 +180,38 @@ export function createTuiPrompter({ stdin, stdout, env, signal, onInterrupt }) {
     stdin.on("data", onIdleData);
   }
 
-  function header(step, stepName) {
+  function commandLabel(command = context.command) {
+    return command ? `${command[0].toUpperCase()}${command.slice(1)}` : null;
+  }
+
+  function activityHeader(stepName, command = context.command) {
     const sandbox = context.sandboxId ? `sandbox ${context.sandboxId} · ` : "";
     return {
-      step,
-      steps: WIZARD_STEPS,
+      command: commandLabel(command),
+      step: null,
       stepName,
       target: `${sandbox}${context.target}`,
       source: context.source,
     };
   }
 
-  async function request(screen, step, stepName) {
+  function flowHeader(stepName) {
+    const flow = FLOW_STEPS[context.command];
+    if (!flow || !stepName) return activityHeader(stepName);
+    return { ...activityHeader(stepName), step: flow[stepName], steps: flow.total };
+  }
+
+  async function request(screen, stepName = null, customHeader = null) {
     stdin.removeListener("data", onIdleData);
     progressLines = [];
-    const outcome = await terminal.prompt(screen, header(step, stepName));
+    const outcome = await terminal.prompt(screen, customHeader ?? flowHeader(stepName));
     if (outcome.type === "back") {
       watchIdleInput();
       return BACK;
     }
     if (outcome.type === "submit") {
       watchIdleInput();
+      if (screen.repeatOffer) return { value: outcome.value, repeat: outcome.repeat };
       return outcome.value;
     }
     onInterrupt?.();
@@ -166,14 +220,15 @@ export function createTuiPrompter({ stdin, stdout, env, signal, onInterrupt }) {
 
   function setContext(next) {
     context = { ...context, ...next };
-    terminal.setHeader(header(COMMAND_STEP, "Command"));
+    terminal.setHeader(flowHeader(null));
   }
 
   async function selectCommand() {
+    setContext({ command: null });
     const options = COMMAND_OPTIONS.filter((option) => !env.SKILLS_SANDBOX_ROOT || option.value !== "sandbox");
     return request({
       kind: "select", title: "Command", prompt: "Choose a command.", options, back: false,
-    }, COMMAND_STEP, "Command");
+    });
   }
 
   function selectSkills(skills) {
@@ -182,21 +237,27 @@ export function createTuiPrompter({ stdin, stdout, env, signal, onInterrupt }) {
       title: "Skills",
       prompt: "Select at least one skill.",
       options: skills.map(skillOption),
-    }, SKILLS_STEP, "Skills").then((selected) => {
+    }, "Skills").then((selected) => {
       if (selected === BACK) return BACK;
       if (selected.length === skills.length) return { all: true, names: [] };
       return { all: false, names: selected };
     });
   }
 
-  function choose(question, options, initial) {
+  function choose(question, options, settings = {}) {
     return request({
       kind: "select",
-      title: "Decisions",
+      title: settings.title ?? "Decisions",
       prompt: question,
+      lines: settings.lines,
       options: options.map(selectOption),
-      initial,
-    }, DECISIONS_STEP, "Decisions");
+      initial: settings.initial,
+      repeatOffer: Boolean(settings.repeatCount),
+      showAllDetails: Boolean(settings.title),
+      footer: settings.title
+        ? `up/down move · enter choose${settings.repeatCount ? " · space toggle" : ""} · esc back · q quit`
+        : undefined,
+    }, settings.stepName ?? "Decide");
   }
 
   function reviewPlan(plan) {
@@ -206,17 +267,33 @@ export function createTuiPrompter({ stdin, stdout, env, signal, onInterrupt }) {
       prompt: `Review the ${plan.command} plan. Press d for file detail.`,
       summary: planSummary(plan),
       detail: planDetail(plan),
-    }, PLAN_STEP, "Plan review");
+    }, "Plan");
   }
 
-  function confirm(question, { back = true } = {}) {
+  function confirmTitle(plan, target) {
+    if (plan.command === "remove") return `Remove ${plan.skills.length} skill${plural(plan.skills.length)} from ${target}?`;
+    return `Apply this plan to ${target}?`;
+  }
+
+  function confirm(question, { back = true, plan = null } = {}) {
+    const apply = Boolean(plan);
+    const target = plan?.target ?? context.target;
+    const lines = apply ? [
+      ...plan.skills.map((skill) => confirmSkillLine(plan, skill)),
+      "",
+      "  y    Apply now",
+      "  n    Cancel, change nothing",
+      "  esc  Back to the plan",
+    ] : [];
     return request({
       kind: "confirm",
-      title: "Confirm",
-      prompt: question,
-      lines: ["Enter alone does not confirm."],
+      title: apply ? confirmTitle(plan, target) : "Confirm",
+      prompt: apply ? undefined : question,
+      lines,
+      apply,
       back,
-    }, CONFIRM_STEP, "Confirm");
+      footer: apply ? "y apply · n cancel · esc back · q quit" : undefined,
+    }, null, apply ? flowHeader("Confirm") : activityHeader("Confirm"));
   }
 
   async function ask(payload) {
@@ -225,32 +302,54 @@ export function createTuiPrompter({ stdin, stdout, env, signal, onInterrupt }) {
     const question = undo
       ? `${payload.skill}/${payload.step.id}: external setup still needs undo.`
       : `${payload.skill}/${payload.step.id}: external setup is ${payload.state}.`;
-    const options = undo ? ["recheck", "leave", "cancel"] : ["recheck", "skip", "decline"];
+    const options = setupOptions(undo);
+    const stepName = `Setup · ${payload.setupIndex ?? 1} of ${payload.setupCount ?? 1} · ${payload.skill}/${payload.step.id}`;
+    const header = activityHeader(stepName);
+    const screen = {
+      kind: "select",
+      title: "Setup",
+      prompt: question,
+      lines,
+      options: options.map(selectOption),
+      showAllDetails: true,
+      scrollPayload: true,
+      footer: "up/down move · enter choose · pgup/pgdn scroll · q quit",
+      back: false,
+    };
+    const paging = payloadScrollMetrics({
+      screen,
+      header,
+      columns: stdout.columns ?? MIN_COLUMNS,
+      rows: stdout.rows ?? MIN_ROWS,
+    });
     return request({
-      kind: "select", title: "Setup", prompt: question, lines, options: options.map(selectOption), back: false,
-    }, SETUP_STEP, "Setup");
+      ...screen,
+      payloadPageSize: paging.pageSize,
+      payloadMaxStart: paging.maxStart,
+    }, null, header);
   }
 
   function progress(event) {
     const destination = event.op.to ? ` -> ${event.op.to}` : "";
     progressLines.push(`${event.skill}: ${event.op.op} ${event.op.path}${destination}`);
-    return terminal.print(progressLines, header(APPLY_STEP, "Apply"));
+    return terminal.print(progressLines, activityHeader("Applying"));
   }
 
   function showResult(result) {
     const lines = resultLines(result);
     const hasApplyResult = result && (result.results?.length > 0 || result.removed !== undefined);
-    const outputHeader = hasApplyResult ? header(APPLY_STEP, "Apply") : undefined;
+    const outputHeader = hasApplyResult ? activityHeader("Done") : flowHeader(null);
     return terminal.print(lines, outputHeader);
   }
 
   function showStatus(status) {
     const lines = renderStatus(status, { env, stream: stdout }).trimEnd().split("\n");
-    return terminal.print(lines, header(COMMAND_STEP, "Status"));
+    return terminal.print(lines, activityHeader(null, "status"));
   }
 
   function showNotice(text) {
-    return terminal.print(String(text).trimEnd().split("\n"));
+    const noticeHeader = context.command === "configure" ? flowHeader("Done") : flowHeader("Versions");
+    return terminal.print(String(text).trimEnd().split("\n"), noticeHeader);
   }
 
   function deferOutput(lines) {

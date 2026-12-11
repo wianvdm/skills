@@ -489,7 +489,6 @@ export function loadBasePreset() {
     models: [],
     settings: presetSettingsOf({ ...DEFAULT_SETTINGS, ...registry.settings }),
     pace_ahead_source: "default",
-    warnings: [],
     routes: {},
   };
 }
@@ -532,7 +531,6 @@ export function loadPreset(name) {
     })),
     settings: presetSettingsOf({ ...registry.settings, ...overrides }),
     pace_ahead_source: paceAheadSource,
-    warnings: [],
     routes: Object.fromEntries(tables.ROUTES.map(([role, order]) => [role.replace(/^\[|\]$/g, ""), order.split(",").map((alias) => alias.trim())])),
   };
 }

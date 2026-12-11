@@ -10,7 +10,7 @@ import { allowsRole, checkAlias, executeCommand, presetAliasModels } from "./bud
 import { acquire, sessionAliasModels, sessionSettings, sessionSnapshot } from "./core/commands.mjs";
 import { readHistory } from "./core/history.mjs";
 import { resolveLevel } from "./core/levels.mjs";
-import { updateSession } from "./core/sessions.mjs";
+import { createSession, updateSession } from "./core/sessions.mjs";
 import { createContext, renameWithRetry } from "./core/state.mjs";
 import { tempStateDir } from "./test-support.mjs";
 
@@ -537,6 +537,14 @@ test("an expired trip is ignored and untrip reports whether one existed", async 
 });
 
 // ---- sessions ----
+
+test("createSession throws without a snapshot", () => {
+  const stateDir = mkdtempSync(join(tmpdir(), "orchestrate-session-"));
+  const context = createContext({ stateDir });
+  assert.throws(() => createSession(context, { preset: "default", mode: "balanced" }), /createSession requires a snapshot/);
+  assert.equal(existsSync(join(stateDir, "sessions")), false);
+  rmSync(stateDir, { recursive: true, force: true });
+});
 
 test("session start reports header, sources, aliases, routes and pools", async () => {
   fresh();

@@ -81,7 +81,7 @@ test("review frame snapshots switch between summary and detail", () => {
     "Check the changes.",
     "alpha: update",
     "2 files kept",
-    "up/down scroll · d detail · enter continue · esc back · q...",
+    "d detail · enter continue · esc back · q quit",
   ]);
   assert.deepEqual(frame(screen, reduce(initialState(screen), KEY.DETAIL)).slice(4, -1), [
     "replace alpha/SKILL.md",
@@ -144,6 +144,20 @@ test("review scrolling moves every line at 80x12 with hidden-line markers", () =
   const detail = frame(screen, state, { columns: 80, rows: 12 });
   assert.deepEqual(detail.slice(4, -1), [...screen.detail.slice(0, 6), "... 5 more"]);
   for (const line of [...initial, ...next, ...last, ...detail]) assert.ok(visibleWidth(line) <= 80, line);
+});
+
+test("review shows the scroll hint only when the lines overflow the frame", () => {
+  const review = (count) => ({
+    kind: "review",
+    title: "Plan review",
+    prompt: "Review the install plan.",
+    summary: Array.from({ length: count }, (_, index) => `Skill ${index + 1}`),
+    detail: ["detail"],
+  });
+  const footerAt = (screen, overrides) => frame(screen, initialState(screen), overrides).at(-1);
+  assert.doesNotMatch(footerAt(review(4), { columns: 80, rows: 12 }), /scroll/);
+  assert.doesNotMatch(footerAt(review(7), { columns: 80, rows: 12 }), /scroll/);
+  assert.match(footerAt(review(8), { columns: 80, rows: 12 }), /^up\/down scroll · d detail/);
 });
 
 test("option windows scroll around the cursor", () => {

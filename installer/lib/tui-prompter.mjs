@@ -1,9 +1,9 @@
 import { renderResult, renderStatus, resultVersion } from "./output.mjs";
 import { sandboxSetupLines } from "./sandbox.mjs";
 import { currentShellCommands, wrapCommand } from "./shell-command.mjs";
-import { MIN_COLUMNS, MIN_ROWS } from "./tui/color.mjs";
+import { createPalette, MIN_COLUMNS, MIN_ROWS } from "./tui/color.mjs";
 import { decodeChunk, KEY } from "./tui/keys.mjs";
-import { noticeLineCount, payloadScrollMetrics } from "./tui/render.mjs";
+import { noticeLineCount, payloadScrollMetrics, renderTable } from "./tui/render.mjs";
 import { createTerminal } from "./tui/terminal.mjs";
 
 export const BACK = Symbol("back");
@@ -107,23 +107,104 @@ function skillOption(skill) {
   };
 }
 
+const SKILL_LABEL = "Skills".slice(0, -1);
+const CONFIRM_NOTE = "Nothing is written until you confirm.";
+const PLAIN_PALETTE = createPalette(false);
+const ACTION_LABELS = { adopt: "take over", hold: "keep" };
+const PLAN_TABLE_COLUMNS = [
+  { key: "name", label: SKILL_LABEL },
+  { key: "action", label: "Action" },
+  { key: "version", label: "Version" },
+  { key: "files", label: "Files" },
+];
+
+function actionLabel(plan, skill) {
+  if (plan.command === "update" && skill.action === "install") return "update";
+  return ACTION_LABELS[skill.action] ?? skill.action;
+}
+
+function planActionLabel(plan, skill) {
+  return skill.action === "none" ? "leave" : actionLabel(plan, skill);
+}
+
+function operationCount(skill, operation) {
+  return skill.ops.filter((candidate) => candidate.op === operation).length;
+}
+
 function pendingCount(skill) {
   return Number(Boolean(skill.pending?.delete)) + (skill.pending?.replace?.length ?? 0);
 }
 
-function keepCount(skill) {
+function unchangedCount(skill) {
   const changed = new Set(skill.ops.flatMap((operation) => [operation.path, operation.to].filter(Boolean)));
-  const unchanged = Object.keys(skill.baseline ?? {}).filter((path) => !changed.has(path)).length;
-  return unchanged + skill.userOwned.length + skill.extras.length;
+  return Object.keys(skill.baseline ?? {}).filter((path) => !changed.has(path)).length;
+}
+
+function yoursPaths(skill) {
+  return skill.userOwned.filter((path) => !skill.extras.includes(path));
+}
+
+function actionTotals(plan) {
+  const groups = new Map();
+  for (const skill of plan.skills) {
+    const label = planActionLabel(plan, skill);
+    groups.set(label, (groups.get(label) ?? 0) + 1);
+  }
+  const verbs = [...groups].map(([label, count], index) => (
+    index === 0 ? `${label} ${count} skill${plural(count)}` : `${label} ${count}`
+  )).join(", ");
+  return `${verbs.charAt(0).toUpperCase()}${verbs.slice(1)}`;
+}
+
+function fileTotals(plan) {
+  const total = (count) => plan.skills.reduce((sum, skill) => sum + count(skill), 0);
+  const written = total((skill) => operationCount(skill, "create") + operationCount(skill, "replace"));
+  const deleted = total((skill) => operationCount(skill, "delete"));
+  const saved = total((skill) => skill.snapshots.length);
+  const parts = [
+    written && `${written} file${plural(written)} written`,
+    deleted && `${deleted} file${plural(deleted)} deleted`,
+    saved && `${saved} cop${saved === 1 ? "y" : "ies"} saved`,
+  ].filter(Boolean);
+  return parts.join(", ") || "no file changes";
+}
+
+function planTotals(plan) {
+  if (plan.prune) return `Prune ${plan.prune.candidates.length} snapshot${plural(plan.prune.candidates.length)}`;
+  if (plan.skills.length === 0) return "No skills in this plan";
+  return `${actionTotals(plan)} · ${fileTotals(plan)}`;
+}
+
+function fileCountsText(skill) {
+  const pending = pendingCount(skill);
+  const parts = [
+    operationCount(skill, "create") && `+${operationCount(skill, "create")} new`,
+    operationCount(skill, "replace") && `~${operationCount(skill, "replace")} replaced`,
+    operationCount(skill, "delete") && `-${operationCount(skill, "delete")} deleted`,
+    skill.snapshots.length && "copy saved",
+    pending && `new version waiting (${pending} file${plural(pending)})`,
+  ].filter(Boolean);
+  return parts.join(", ") || "no changes";
 }
 
 function planSummary(plan) {
-  if (plan.prune) return [{ text: `Prune ${plan.prune.candidates.length} snapshots`, tone: "warn" }];
-  const rows = plan.skills.map((skill) => ({
-    text: `${skill.name}: ${skill.action} · ${skill.version?.from ?? "none"} -> ${skill.version?.to ?? "none"}${skill.snapshots.length ? " · copy saved" : ""} · replace ${skill.ops.filter((op) => op.op === "replace").length} · create ${skill.ops.filter((op) => op.op === "create").length} · delete ${skill.ops.filter((op) => op.op === "delete").length} · keep ${keepCount(skill)} · pending ${pendingCount(skill)}`,
+  if (plan.prune) return [CONFIRM_NOTE];
+  if (plan.skills.length === 0) return [];
+  const table = renderTable({
+    columns: PLAN_TABLE_COLUMNS,
+    rows: plan.skills.map((skill) => ({
+      name: skill.name,
+      action: planActionLabel(plan, skill),
+      version: `${skill.version?.from ?? "none"} -> ${skill.version?.to ?? "none"}`,
+      files: fileCountsText(skill),
+    })),
+    palette: PLAIN_PALETTE,
+  });
+  const rows = plan.skills.map((skill, index) => ({
+    text: `  ${table[index + 1]}`,
     tone: ["hold", "skip"].includes(skill.action) ? "warn" : null,
   }));
-  return rows.length ? ["Skill · Installed · New", ...rows] : rows;
+  return [{ text: `  ${table[0]}`, tone: "dim" }, ...rows, "", CONFIRM_NOTE];
 }
 
 function planDetail(plan) {
@@ -134,7 +215,9 @@ function planDetail(plan) {
     if (skill.conflicts?.length) lines.push(`  conflicts: ${skill.conflicts.join(", ")}`);
     for (const operation of skill.ops) lines.push(`  ${operation.op} ${operation.path}${operation.to ? ` -> ${operation.to}` : ""}`);
     for (const snapshot of skill.snapshots) lines.push(`  saved copy ${snapshot.from}: ${snapshot.files.length} files; ${snapshot.reason}`);
-    for (const path of skill.userOwned) lines.push({ text: `  keep ${path}`, tone: "dim" });
+    const unchanged = unchangedCount(skill);
+    if (unchanged) lines.push({ text: `  unchanged ${unchanged} file${plural(unchanged)}`, tone: "dim" });
+    for (const path of yoursPaths(skill)) lines.push({ text: `  yours ${path}`, tone: "dim" });
     for (const path of skill.extras) lines.push({ text: `  extra ${path}`, tone: "dim" });
     if (skill.pending?.delete) lines.push("  pending delete upstream copies");
     for (const pending of skill.pending?.replace ?? []) lines.push(`  pending replace ${pending.path}`);
@@ -180,8 +263,7 @@ function fileCounts(skill) {
 }
 
 function confirmSkillLine(plan, skill) {
-  const actions = { adopt: "take over", hold: "keep", skip: "skip" };
-  const action = plan.command === "update" && skill.action === "install" ? "update" : actions[skill.action] ?? skill.action;
+  const action = actionLabel(plan, skill);
   const ownFiles = plan.command === "remove" ? "; your own files stay" : "";
   return `  ${action}    ${skill.name}    ${fileCounts(skill)}${ownFiles}`;
 }
@@ -313,7 +395,7 @@ export function createTuiPrompter({ stdin, stdout, env, signal, onInterrupt }) {
     return request({
       kind: "review",
       title: "Plan review",
-      prompt: `Review the ${plan.command} plan. Press d for file detail.`,
+      prompt: planTotals(plan),
       summary: planSummary(plan),
       detail: planDetail(plan),
     }, "Plan");

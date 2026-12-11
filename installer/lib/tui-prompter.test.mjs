@@ -127,15 +127,72 @@ test("decision options show consequences and escape returns BACK", async (t) => 
   assert.match(text(), /Replace local files with released files/);
 });
 
-test("review summarizes operation counts and d reveals file detail", async (t) => {
-  const { stdin, prompter, text } = fixture(t);
-  const reviewed = prompter.reviewPlan(plan());
-  await press(stdin, "d");
+function lastFrame(text) {
+  return text().split("\x1b[H\x1b[2J").at(-1);
+}
+
+test("review opens with a totals sentence and an aligned table of non-zero counts", async (t) => {
+  const { stdin, stdout, prompter, text } = fixture(t);
+  stdout.columns = 80;
+  const second = { ...plan().skills[0], name: "council", action: "adopt", ops: [{ op: "create", path: "SKILL.md" }], snapshots: [], pending: null };
+  const reviewed = prompter.reviewPlan({ ...plan(), skills: [plan().skills[0], second] });
   await press(stdin, "\r");
   assert.equal(await reviewed, "continue");
-  assert.match(text(), /copy saved · replace 1 · create 1 · delete 0 · keep 3 · pending 1/);
-  assert.match(text(), /create SKILL\.md/);
-  assert.match(text(), /keep presets\/mine\.md/);
+  const lines = lastFrame(text).split("\n");
+  const totals = lines.findIndex((line) => line.includes("Install 1 skill, take over 1"));
+  assert.ok(totals >= 0 && totals <= 4, lines.join("\n"));
+  assert.match(lines[totals], /3 files written, 1 copy saved/);
+  const header = lines.findIndex((line) => /^Skill\s+Action\s+Version\s+Files$/.test(line.trim()));
+  assert.ok(header > totals, lines.join("\n"));
+  assert.match(lines[header + 1], /alpha\s+install\s+none -> none\s+\+1 new, ~1 replaced, copy saved/);
+  assert.match(lines[header + 2], /council\s+take over\s+none -> none\s+\+1 new$/);
+  assert.equal(lines[header + 1].indexOf("install"), lines[header + 2].indexOf("take over"));
+  assert.equal(lines[header + 1].indexOf("none ->"), lines[header + 2].indexOf("none ->"));
+  assert.match(lines.join("\n"), /Nothing is written until you confirm\./);
+  assert.doesNotMatch(lines.join("\n"), /-0|delete 0|keep \d|pending \d|scroll/);
+  for (const line of lines) assert.ok(line.length <= 80, line);
+});
+
+test("review shows deleted counts and hides every zero count", async (t) => {
+  const { stdin, prompter, text } = fixture(t);
+  const removal = { ...plan().skills[0], action: "remove", ops: [{ op: "delete", path: "a.txt" }, { op: "delete", path: "b.txt" }], snapshots: [], pending: null };
+  const reviewed = prompter.reviewPlan({ ...plan(), command: "remove", skills: [removal] });
+  await press(stdin, "\r");
+  await reviewed;
+  const frame = lastFrame(text);
+  assert.match(frame, /Remove 1 skill/);
+  assert.match(frame, /2 files deleted/);
+  assert.match(frame, /alpha\s+remove\s+none -> none\s+-2 deleted/);
+  assert.doesNotMatch(frame, /\+0|~0|files written|copy saved/);
+});
+
+test("review detail lists conflicts, version, and splits keep into unchanged, yours, and extra", async (t) => {
+  const { stdin, prompter, text } = fixture(t);
+  const conflicted = { ...plan().skills[0], conflicts: ["a.txt"], version: { from: "v1.0.0", to: "v1.1.0" } };
+  const reviewed = prompter.reviewPlan({ ...plan(), skills: [conflicted] });
+  await press(stdin, "d");
+  await press(stdin, "\r");
+  await reviewed;
+  const frame = lastFrame(text);
+  assert.match(frame, /version: v1\.0\.0 -> v1\.1\.0/);
+  assert.match(frame, /conflicts: a\.txt/);
+  assert.match(frame, /create SKILL\.md/);
+  assert.match(frame, /unchanged 1 file\b/);
+  assert.match(frame, /yours presets\/mine\.md/);
+  assert.match(frame, /extra extra\.txt/);
+  assert.doesNotMatch(frame, /keep /);
+});
+
+test("review detail lists a path once when it is both extra and yours", async (t) => {
+  const { stdin, prompter, text } = fixture(t);
+  const removal = { ...plan().skills[0], userOwned: ["extra.txt", "presets/mine.md"] };
+  const reviewed = prompter.reviewPlan({ ...plan(), skills: [removal] });
+  await press(stdin, "d");
+  await press(stdin, "\r");
+  await reviewed;
+  const frame = lastFrame(text);
+  assert.equal(frame.split("extra.txt").length - 1, 1);
+  assert.match(frame, /yours presets\/mine\.md/);
 });
 
 test("enter alone does not confirm and n declines", async (t) => {

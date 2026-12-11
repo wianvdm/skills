@@ -184,6 +184,16 @@ test("row 14 new upstream file absent on disk is created", (t) => {
   assert.deepEqual(skill.ops.map(({ op, row: number }) => ({ op, row: number })), [{ op: "create", row: 14 }]);
 });
 
+test("plan skill entries keep the exact field set that --json prints", (t) => {
+  const skill = onlySkill(rowPlan(t, { before: "base", disk: "base", upstream: "new" }));
+  assert.deepEqual(Object.keys(skill).sort(), [
+    "action", "baseline", "checkSteps", "companions", "conflicts", "exit", "extras", "held", "keep",
+    "migrateFrom", "name", "needs", "notices", "ops", "pending", "protected", "reason", "record",
+    "removeEmptyDir", "snapshots", "state", "unlink", "userOwned", "version", "externalState",
+  ].sort());
+  assert.deepEqual(Object.keys(skill.version).sort(), ["from", "label", "to"]);
+});
+
 test("row 15 newly protected and kept paths become user-owned without ops", (t) => {
   const protectedResult = onlySkill(rowPlan(t, {
     before: "base", disk: "base", upstream: "new", setup: { protected: ["file.txt"], keep: [] },

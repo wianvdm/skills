@@ -703,7 +703,7 @@ test("MUST 5 Update retains versions on the comparison, plan, detail, and result
   ]);
   assert.equal(result.exit, 0, result.stderr);
   assert.match(result.output, /Skill\s+Installed\s+New[\s\S]*alpha\s+v1\.0\.0\s+v1\.1\.0/);
-  assert.match(result.output, /alpha: install · v1\.0\.0 -> v1\.1\.0[^\n]*copy saved/);
+  assert.match(result.output, /alpha\s+update\s+v1\.0\.0 -> v1\.1\.0\s+[^\n]*copy saved/);
   assert.match(result.output, /version: v1\.0\.0 -> v1\.1\.0[\s\S]*conflicts: a\.txt/);
   const planFrame = result.output.split("\x1b[H\x1b[2J").find((frame) => {
     return frame.includes("Update · step 2 of 3 · Plan") && frame.includes("copy saved");

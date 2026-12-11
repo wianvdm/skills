@@ -73,7 +73,7 @@ Every write command presents a plan first. Without `--apply`, exit 0 means no wo
 
 When the remote installer version differs, `check` and `update` print `Installer <local> -> <remote> available` and the npx or `git pull` upgrade path. JSON includes `installer: { local, remote, changed }`. The installer never updates itself.
 
-Install also accepts `--adopt snapshot|leave`, `--clean-extras`, `--allow-downgrade`, `--allow-major`, `--even-if-busy`, `--convert-links` and `--repair`. Write commands accept `--break-lock`, `--set-aside-record`, `--allow-dirty-source` and `--plan-id <hex>` where applicable. Remove accepts `--leave-setup`; restore accepts the snapshot and pruning flags shown above. `-h` and `--help` print help from any argument position without resolving a target or creating a sandbox. `--version` needs no target.
+Install also accepts `--adopt snapshot|leave`, `--clean-extras`, `--allow-downgrade`, `--allow-major`, `--even-if-busy`, `--convert-links` and `--repair`. Write commands accept `--break-lock`, `--set-aside-record`, `--allow-dirty-source` and `--plan-id <hex>` where applicable. Remove accepts `--leave-setup`; restore accepts the snapshot and pruning flags shown above. `-h` and `--help` print help from any argument position without resolving a target or creating a sandbox. `--version` needs no target. `--no-tui` (or `SKILLS_NO_TUI=1`) forces the numbered prompter.
 
 ## Interactive UI
 
@@ -88,7 +88,7 @@ Keys:
 - Enter: continue; `d`: toggle plan detail.
 - `y` / `n`: apply or cancel; Esc: back to the plan.
 - PgUp/PgDn: scroll setup commands; up/down still move through setup options.
-- Esc: go back one step. Esc from a later decision returns to Skills, not the previous decision.
+- Esc: go back one step, earlier answers kept.
 - `?`: help.
 - `q` / Ctrl-C: exit 130, release the lock and restore the terminal. On Cannot continue, `q` instead exits 2 and retains the blocked reason; Enter returns to the picker only for Install, Remove and Restore. Ctrl-C during apply prints `Stopped. Nothing is left half-written.`; `q` elsewhere before apply prints `Quit. Nothing was changed.`
 

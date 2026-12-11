@@ -32,9 +32,9 @@ test("managedNames defaults to the record and resolves repeated case-insensitive
   assert.throws(() => managedNames({ record, selection: "missing" }), UpdateInputError);
 });
 
-test("local source comparison reports skill and installer changes without remote access", (t) => {
+test("local source comparison reports skill and installer changes without remote access", async (t) => {
   const { box, record } = fixture(t);
-  const comparison = compareVersions({
+  const comparison = await compareVersions({
     target: box.target,
     names: managedNames({ record }),
     record,
@@ -51,13 +51,13 @@ test("local source comparison reports skill and installer changes without remote
     ],
   });
   assert.deepEqual(changedNames(comparison), ["alpha"]);
-  assert.equal(sourceForUpdate({ target: box.target, comparison, env: box.env }), comparison.localSource);
+  assert.equal(await sourceForUpdate({ target: box.target, comparison, env: box.env }), comparison.localSource);
   assert.equal(installerNotice(comparison), "Installer 1.1.0 -> 1.2.0 available: npx --yes github:wianvdm/skills@latest or git pull");
 });
 
-test("an unchanged local source produces no changed names or installer notice", (t) => {
+test("an unchanged local source produces no changed names or installer notice", async (t) => {
   const { box, record } = fixture(t);
-  const comparison = compareVersions({
+  const comparison = await compareVersions({
     target: box.target,
     names: ["beta"],
     record,
@@ -69,10 +69,10 @@ test("an unchanged local source produces no changed names or installer notice", 
   assert.equal(installerNotice(comparison), null);
 });
 
-test("a local source skill with source errors is unavailable with its errors as the reason", (t) => {
+test("a local source skill with source errors is unavailable with its errors as the reason", async (t) => {
   const { box, record } = fixture(t);
   fs.rmSync(path.join(box.repo, "installer", "skills", "alpha.json"));
-  const comparison = compareVersions({
+  const comparison = await compareVersions({
     target: box.target,
     names: managedNames({ record }),
     record,
@@ -87,10 +87,10 @@ test("a local source skill with source errors is unavailable with its errors as 
   assert.deepEqual(changedNames(comparison), []);
 });
 
-test("a source version lower than the installed one is marked as a downgrade and still changed", (t) => {
+test("a source version lower than the installed one is marked as a downgrade and still changed", async (t) => {
   const { box, record } = fixture(t);
   record.skills.alpha.version = "v1.2.0";
-  const comparison = compareVersions({
+  const comparison = await compareVersions({
     target: box.target,
     names: managedNames({ record }),
     record,

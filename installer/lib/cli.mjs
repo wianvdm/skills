@@ -1034,13 +1034,13 @@ function readCommandRecord(target) {
   return usableRecord(recordRead);
 }
 
-async function runCheck({ flags, env, cwd, reporter, prompter, menuLoop }) {
+async function runCheck({ flags, env, cwd, reporter, prompter, menuLoop, signal }) {
   validateCommandFlags({ command: "check", flags, interactive: false });
   const target = prepareReadTarget({ flags, env, cwd });
   const record = readCommandRecord(target);
   const names = managedNames({ record, selection: flags.skill });
   await reportPhase({ reporter, prompter }, `Checking ${versionSource(flags, cwd)} for new versions...`, "Versions");
-  const comparison = compareVersions({
+  const comparison = await compareVersions({
     target: target.skillsDir,
     names,
     record,
@@ -1048,6 +1048,7 @@ async function runCheck({ flags, env, cwd, reporter, prompter, menuLoop }) {
     url: flags.remote ?? DEFAULT_REMOTE_URL,
     env,
     installerVersion: INSTALLER_VERSION,
+    signal,
   });
   const exit = comparison.skills.some((skill) => skill.changed && skill.status !== "downgrade") ? 1 : 0;
   if (!prompter?.showVersions || reporter.json) {
@@ -1179,7 +1180,7 @@ function emptyUpdatePlan({ context }) {
 }
 
 async function runWriteCommand(options) {
-  const { command, env, cwd, interactive, prompter, reporter } = options;
+  const { command, env, cwd, interactive, prompter, reporter, signal } = options;
   let { flags } = options;
   let updateComparison = null;
   let updateComparisonDeferred = false;
@@ -1190,7 +1191,7 @@ async function runWriteCommand(options) {
     const resolveSource = command === "update" ? async ({ record }) => {
       const names = managedNames({ record, selection: flags.skill });
       await reportPhase({ reporter, prompter }, `Checking ${versionSource(flags, cwd)} for new versions...`, "Versions");
-      updateComparison = compareVersions({
+      updateComparison = await compareVersions({
         target: target.skillsDir,
         names,
         record,
@@ -1198,8 +1199,9 @@ async function runWriteCommand(options) {
         url: flags.remote ?? DEFAULT_REMOTE_URL,
         env,
         installerVersion: INSTALLER_VERSION,
+        signal,
       });
-      return sourceForUpdate({ target: target.skillsDir, comparison: updateComparison, env });
+      return sourceForUpdate({ target: target.skillsDir, comparison: updateComparison, env, signal });
     } : null;
     const context = await loadWriteContext({ target, flags, interactive, prompter, reporter, env, cwd, resolveSource });
     if (updateComparison) {
@@ -1417,7 +1419,7 @@ async function menuReturnAfterError({ error, menuLoop, prompter, signal }) {
 
 async function runCommand({ command, parsed, ...context }) {
   const { env, cwd, reporter, prompter, interactive, menuLoop, signal } = context;
-  if (command === "check") return runCheck({ flags: parsed.flags, env, cwd, reporter, prompter, menuLoop });
+  if (command === "check") return runCheck({ flags: parsed.flags, env, cwd, reporter, prompter, menuLoop, signal });
   if (command === "configure") {
     return runConfigure({ flags: parsed.flags, env, cwd, reporter, prompter, interactive });
   }

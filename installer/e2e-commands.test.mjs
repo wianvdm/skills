@@ -1,16 +1,18 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import http from "node:http";
 import path from "node:path";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
 
 import {
-  copyInstaller, makeSandbox, makeSourceRepo, read, readInstalledRecord, write,
+  copyInstaller, makeCliFixture, makeSandbox, makeSourceRepo, read, readInstalledRecord, write,
 } from "./test-support.mjs";
 
 const PROCESS_TIMEOUT_MS = 30_000;
 const INITIAL_INSTALLER_VERSION = "1.1.0";
+const CACHE_ENTRY = /(^|[\\/])cache([\\/]|$)/;
 
 function processOptions(box) {
   return {
@@ -432,5 +434,50 @@ test("--on-conflict exits 2 on commands that do not resolve conflicts", (t) => {
     const result = run(box, [command, "--on-conflict", "override"]);
     assert.equal(result.status, 2, command);
     assert.match(result.stderr, /--on-conflict requires install, update, or restore/);
+  }
+});
+
+function listTree(root) {
+  if (!fs.existsSync(root)) return [];
+  return fs.readdirSync(root, { recursive: true }).sort();
+}
+
+async function stalledRemote(t) {
+  const connected = Promise.withResolvers();
+  const sockets = new Set();
+  const server = http.createServer(() => connected.resolve());
+  server.on("connection", (socket) => {
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => {
+    for (const socket of sockets) socket.destroy();
+    server.close();
+  });
+  return { url: `http://127.0.0.1:${server.address().port}/remote.git`, connected: connected.promise };
+}
+
+function outsideCache(entries) {
+  return entries.filter((entry) => !CACHE_ENTRY.test(entry));
+}
+
+test("an abort while check or update waits on the remote exits 130 and leaves no source, staging or journal state", async (t) => {
+  const { box, run } = await makeCliFixture(t);
+  assert.equal((await run(["install", "--all", "--apply", "--json"])).exit, 0);
+  const remote = await stalledRemote(t);
+  const stateBefore = outsideCache(listTree(box.stateDir));
+  const targetBefore = outsideCache(listTree(box.target));
+  const cacheRoot = path.join(box.target, ".skills-installer", "cache");
+  for (const args of [["check"], ["update", "--apply"]]) {
+    const controller = new AbortController();
+    const pending = run([...args, "--remote", remote.url, "--json"], { signal: controller.signal });
+    await remote.connected;
+    controller.abort();
+    const result = await pending;
+    assert.equal(result.exit, 130, result.stderr);
+    assert.deepEqual(outsideCache(listTree(box.stateDir)), stateBefore);
+    assert.deepEqual(outsideCache(listTree(box.target)), targetBefore);
+    assert.deepEqual(listTree(cacheRoot).filter((entry) => !entry.startsWith("remote.git")), []);
   }
 });

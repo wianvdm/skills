@@ -102,10 +102,10 @@ function comparisonSkills({ record, versions }) {
   });
 }
 
-export function compareVersions({ target, names, record, sourcePath, url = DEFAULT_REMOTE_URL, env = process.env, installerVersion }) {
+export async function compareVersions({ target, names, record, sourcePath, url = DEFAULT_REMOTE_URL, env = process.env, installerVersion, signal }) {
   const available = sourcePath
     ? localVersions({ sourcePath, names })
-    : remoteVersions({ target, url, skills: names, env });
+    : await remoteVersions({ target, url, skills: names, env, signal });
   const remote = available.installerVersion ?? null;
   return {
     installer: {
@@ -133,7 +133,7 @@ export function changedNames(comparison) {
   return comparison.skills.filter((skill) => skill.changed).map((skill) => skill.name);
 }
 
-export function sourceForUpdate({ target, comparison, env = process.env }) {
+export async function sourceForUpdate({ target, comparison, env = process.env, signal }) {
   const names = changedNames(comparison);
   if (comparison.localSource) return comparison.localSource;
   if (names.length === 0) {
@@ -146,12 +146,13 @@ export function sourceForUpdate({ target, comparison, env = process.env }) {
       errors: [],
     };
   }
-  const repoRoot = materialiseSkills({
+  const repoRoot = await materialiseSkills({
     target,
     url: comparison.source.url,
     commit: comparison.source.commit,
     names,
     env,
+    signal,
   });
   const source = loadSource({ repoRoot });
   comparison.skills = comparison.skills.map((row) => {

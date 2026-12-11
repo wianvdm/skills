@@ -1,0 +1,120 @@
+# Installer
+
+Dependency-free Node 22+ entry point for installing and maintaining the skills in this repository. Git is required for remote checks and updates.
+
+## First install
+
+Paste this one-line prompt into any agent:
+
+```text
+Run `npx --yes github:wianvdm/skills status --json`, explain the result, ask me which skills to install and every decision through your question tool, then install my selections and `wian-skills-setup` together using the installer's flags.
+```
+
+Or run the TUI from PowerShell:
+
+```powershell
+npx --yes github:wianvdm/skills
+```
+
+Choose **Install**, select the wanted skills and `wian-skills-setup`, review the plan, then confirm. The installer prints external setup commands but never runs them.
+
+For a clone, use `node installer/install.mjs` in place of `npx --yes github:wianvdm/skills`. Pin npx with `npx --yes github:wianvdm/skills#<tag>` when the source revision must be explicit.
+
+## Layout and target
+
+- `install.mjs`: bin entry; sets the exit code returned by `main()`.
+- `lib/cli.mjs`: arguments, preflight, selection, locks, recovery, commands and setup orchestration.
+- `lib/plan.mjs`, `apply.mjs`, `recovery.mjs`: declarative plans, transactional writes and journal recovery.
+- `lib/remote.mjs`: remote version checks and materialisation of changed skills.
+- `lib/record.mjs`, `journal.mjs`, `snapshot.mjs`: persistent state under the selected skills directory.
+- `lib/probes.mjs`, `setup-runner.mjs`: read-only checks and declarative external-step probes.
+- `skills/<name>.json`: schema-2 skill manifests, kept outside the installed skill trees.
+
+The target is `${CLAUDE_CONFIG_DIR:-~/.claude}/skills`, or the directory passed to `--target`. Its record is `.skills-install.json`; locks, journals, pre-images, pending copies, snapshots and the remote cache live under `.skills-installer/`.
+
+## Commands
+
+```text
+skills status [--json]
+skills check [--skill a,b] [--json]
+skills update [--skill a,b | --all] [--apply] [--json]
+skills install (--skill a,b | --all) [--apply] [--json]
+skills remove (--skill a,b | --all) [--apply] [--leave-setup]
+skills restore --skill a [--snapshot <id>] [--allow-cross-version] [--apply]
+skills restore --prune --older-than <days> [--include-pinned] [--apply]
+skills configure <skill> [--preset <name>] [--json]
+skills sandbox [--json] [--from <dir>] [--seed real|empty] [--upstream <dir>] [command ...]
+skills sandbox [--json] --list
+skills sandbox [--json] --clean <id|all>
+```
+
+With no command, a supported TTY opens the command menu: **Status, Check, Update, Install, Remove, Restore, Configure, Sandbox**. The numbered fallback shows status before its menu. A non-TTY run performs `status`.
+
+- `status`: show installed and source versions, edits, holds, pending setup and snapshots. It never contacts the remote.
+- `check`: compare installed skills, or `--skill` selections, with the remote. It writes only the remote cache. Exit 0 means no skill changes, including installer-only changes; 1 means skill updates are available, and 3 means the remote is unreachable.
+- `update`: select every managed skill by default. Fetch and plan only skills whose remote version differs; report the others as up to date. Missing or malformed remote skills are `unavailable`, skipped with a reason, and do not block other updates.
+- `install`: add skills from the installer's checkout, or from `--source`. An already-managed skill still produces a plan and points to `update`.
+- `remove`: remove managed files, snapshotting edits first. External state is left untouched.
+- `restore`: restore a selected snapshot. Without `--snapshot`, an interactive run offers the available snapshots; non-interactive restore requires `--snapshot`.
+- `configure`: copy `skills/<skill>/assets/preset.example.md` to `<target>/<skill>/presets/<name>.md`, using `default.md` without `--preset`. Never overwrite an existing preset. JSON returns `{ skill, example, preset, created, exists }`; a missing example exits 2.
+- `sandbox`: run any installer command against a throwaway target.
+
+Every write command presents a plan first. Without `--apply`, exit 0 means no work and exit 1 means work is pending. Non-interactive runs require `--apply` to write; interactive runs require an explicit `y`. Enter alone never confirms. A decision without a safe default exits 2 and names its flag.
+
+## Shared shortcuts and source selection
+
+- `-y`: same as `--apply`.
+- `--all`: select every skill valid for the command.
+- `--skill a,b`: select skills; repeat the option or separate names with commas.
+- `--on-conflict keep-mine|override|save-mine`: hold the skill, replace conflicts, or save a pinned copy before replacing them.
+- `--json`: emit machine-readable output.
+- `--source <path>`: use a local checkout instead of the remote for `check` and `update`, or instead of the installer's checkout for `install`.
+- `--remote <url>`: use this remote instead of `https://github.com/wianvdm/skills.git`; the branch is `main`.
+
+When the remote installer version differs, `check` and `update` print `Installer <local> -> <remote> available` and the npx or `git pull` upgrade path. JSON includes `installer: { local, remote, changed }`. The installer never updates itself.
+
+Install also accepts `--adopt snapshot|leave`, `--clean-extras`, `--allow-downgrade`, `--allow-major`, `--even-if-busy`, `--convert-links` and `--repair`. Write commands accept `--break-lock`, `--set-aside-record`, `--allow-dirty-source` and `--plan-id <hex>` where applicable. Remove accepts `--leave-setup`; restore accepts the snapshot and pruning flags shown above. `-h` and `--help` print help from any argument position without resolving a target or creating a sandbox. `--version` needs no target.
+
+## Interactive UI
+
+A supported TTY opens a seven-step wizard on the terminal's alternate screen: Command, Skills, Decisions when needed, Plan review, Confirm, Apply progress and results, then Setup. Each step replaces the whole screen. Decision options include their consequences. Setup shows probe results and copy-ready external commands; it never executes them. Leaving the wizard restores the main screen before printing diagnostics, the final result and exit code. `--json` keeps the plain prompter and never enters the alternate screen, including on a supported TTY.
+
+Keys:
+
+- Up/down: move through the listed options.
+- Space: toggle a skill; `a`: select all or none.
+- Enter: continue; `d`: toggle plan detail.
+- `y` / `n`: confirm or decline.
+- Esc: go back one step. Esc from a later decision returns to Skills, not the previous decision.
+- `q` / Ctrl-C: exit 130, release the lock and restore the terminal.
+
+`NO_COLOR` disables SGR colour; `FORCE_COLOR=1` forces it and `FORCE_COLOR=0` disables it. The numbered fallback is used when raw mode is unavailable, `TERM=dumb`, or the terminal is smaller than 60 columns by 12 rows. Select options by number, skills by comma-separated numbers or `a`, and confirmations by `y`, `yes`, `n`, or `no`. Invalid answers are re-asked; the third invalid answer exits 2.
+
+## Sandboxes
+
+`skills sandbox` copies the current skills target into an isolated temporary profile and opens the installer against it. Use `--seed empty` for an empty target or `--from <dir>` to seed from another skills directory. The copy source is only read. `--upstream <dir>` runs `<dir>/installer/install.mjs` inside the sandbox. A subcommand such as `skills sandbox --seed empty install --all --apply` runs non-interactively in the new sandbox.
+
+Each sandbox has its own `CLAUDE_CONFIG_DIR`, manifest-declared external state directories and temporary directory. The create command prints its id, root and reusable environment lines for PowerShell and POSIX shells. `skills sandbox --list` lists sandboxes and `skills sandbox --clean <id|all>` removes them. With `--json`, list returns `{ sandboxes: [...] }`, clean returns `{ cleaned: [...] }`, and create sends the banner to stderr while stdout contains the action JSON plus `sandbox: { id, root, env }`. The Sandbox menu item is hidden inside a sandbox, and the TUI header shows the sandbox id. Installer writes are guarded to stay inside its root.
+
+## Output and exit codes
+
+Without `--json`, output is a human plan and result. Interactive setup and TTY result summaries print only the current platform's PowerShell or POSIX command below `run:` or `undo:` labels, wrapped with shell continuations. Non-TTY result output keeps each command on one inline-labelled line. With `--json`, write commands emit one object containing `plan` and `result`; when `CLAUDE_CONFIG_DIR` is set, result commands retain every shell variant. Status emits one status document. Diagnostics go to stderr.
+
+- `0`: done, no work, or no updates available.
+- `1`: work pending, updates available, a hold, busy skip or pending setup.
+- `2`: a decision or flag is required, including configure without an example.
+- `3`: preflight, source, remote, fingerprint, disk or apply error; affected skills are rolled back.
+- `130`: interrupted; the current skill is rolled back and the lock is released.
+
+## Tests
+
+```sh
+node --test "installer/**/*.test.mjs"
+node installer/repo-check.mjs
+```
+
+Tests must use temp directories and explicit `CLAUDE_CONFIG_DIR`, home and external-state environment variables. Never use the real `~/.claude`, `~/.claude.json` or external state in a test. Remote tests use a local bare repository through a `file://` URL and never touch the network.
+
+## Limits
+
+One target is handled per run. Reserved target entries are dot-names and `synced`. Protected and keep paths remain user-owned. External setup and state outside the target are not modified. Snapshot pruning is never automatic; deleting pinned snapshots requires `--include-pinned` and apply confirmation. There is no installer self-update or multi-profile reconciliation.

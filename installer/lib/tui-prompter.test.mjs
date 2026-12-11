@@ -1,0 +1,264 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { PassThrough } from "node:stream";
+import { setTimeout as delay } from "node:timers/promises";
+
+import { joinContinuation, renderCommand, tokenize } from "./shell-command.mjs";
+import { BACK, createTuiPrompter, TuiInterruptError } from "./tui-prompter.mjs";
+import { INPUT_SETTLE_MS } from "./tui/terminal.mjs";
+
+const SETTLE_MS = INPUT_SETTLE_MS + 25;
+
+class FakeInput extends PassThrough {
+  constructor() {
+    super();
+    this.isTTY = true;
+    this.rawModes = [];
+  }
+
+  setRawMode(value) {
+    this.rawModes.push(value);
+    return this;
+  }
+}
+
+class FakeOutput extends PassThrough {
+  constructor() {
+    super();
+    this.isTTY = true;
+    this.columns = 100;
+    this.rows = 40;
+  }
+}
+
+function fixture(t, env = {}) {
+  const stdin = new FakeInput();
+  const stdout = new FakeOutput();
+  const controller = new AbortController();
+  let output = "";
+  stdout.on("data", (chunk) => { output += chunk.toString("utf8"); });
+  const prompter = createTuiPrompter({
+    stdin,
+    stdout,
+    env: { NO_COLOR: "1", TERM: "xterm", ...env },
+    signal: controller.signal,
+    onInterrupt: () => controller.abort(),
+  });
+  t.after(() => prompter.close());
+  prompter.setContext({ target: "C:/tmp/skills", source: "abc123", sandboxId: "deadbeef" });
+  return { stdin, stdout, prompter, controller, text: () => output };
+}
+
+async function press(stdin, key) {
+  await delay(SETTLE_MS);
+  stdin.write(key);
+}
+
+function displayCommand(command) {
+  const shell = process.platform === "win32" ? "powershell" : "posix";
+  return { shell, text: renderCommand(tokenize(command), { shell, configDir: "C:/profile" }) };
+}
+
+function plan() {
+  return {
+    command: "install",
+    skills: [{
+      name: "alpha",
+      action: "install",
+      state: "absent",
+      reason: "install released files",
+      ops: [{ op: "create", path: "SKILL.md" }, { op: "replace", path: "a.txt" }],
+      snapshots: [{ from: "skill", files: ["a.txt"], reason: "adopt" }],
+      pending: { replace: [{ path: "pending.txt" }] },
+      baseline: { "SKILL.md": "one", "a.txt": "two", "same.txt": "three" },
+      userOwned: ["presets/mine.md"],
+      extras: ["extra.txt"],
+      notices: [],
+    }],
+    prune: null,
+  };
+}
+
+test("command and skill screens expose context, consequences, and checkbox values", async (t) => {
+  const { stdin, prompter, text } = fixture(t);
+  const command = prompter.selectCommand();
+  await press(stdin, "\x1b[B");
+  await press(stdin, "\x1b[B");
+  await press(stdin, "\x1b[B");
+  await press(stdin, "\r");
+  assert.equal(await command, "install");
+  assert.match(text(), /sandbox deadbeef/);
+  assert.match(text(), /Add skills from the installer or a local source/);
+  for (const label of ["Status", "Check", "Update", "Install", "Remove", "Restore", "Configure", "Sandbox"]) {
+    assert.match(text(), new RegExp(label));
+  }
+
+  const selected = prompter.selectSkills([
+    { name: "alpha", version: "v1.0.0", state: "absent", action: "install", hints: ["protected presets/**"] },
+    { name: "beta", version: "v2.0.0", state: "clean", action: "review update", hints: [] },
+  ]);
+  await press(stdin, "a");
+  await press(stdin, "\r");
+  assert.deepEqual(await selected, { all: true, names: [] });
+  assert.match(text(), /alpha · v1\.0\.0 · absent · install/);
+  assert.match(text(), /protected presets\/\*\*/);
+});
+
+test("a subset of skills returns explicit names", async (t) => {
+  const { stdin, prompter } = fixture(t);
+  const selected = prompter.selectSkills([
+    { name: "alpha", version: "v1", state: "absent", action: "install", hints: [] },
+    { name: "beta", version: "v1", state: "absent", action: "install", hints: [] },
+  ]);
+  await press(stdin, " ");
+  await press(stdin, "\r");
+  assert.deepEqual(await selected, { all: false, names: ["alpha"] });
+});
+
+test("decision options show consequences and escape returns BACK", async (t) => {
+  const { stdin, prompter, text } = fixture(t);
+  const answer = prompter.choose("Local files conflict.", [{
+    value: "override",
+    label: "Override",
+    consequence: "Replace local files with released files.",
+  }]);
+  await press(stdin, "\x1b");
+  assert.equal(await answer, BACK);
+  assert.match(text(), /Replace local files with released files/);
+});
+
+test("review summarizes operation counts and d reveals file detail", async (t) => {
+  const { stdin, prompter, text } = fixture(t);
+  const reviewed = prompter.reviewPlan(plan());
+  await press(stdin, "d");
+  await press(stdin, "\r");
+  assert.equal(await reviewed, "continue");
+  assert.match(text(), /replace 1 · create 1 · delete 0 · keep 3 · snapshot 1 · pending 1/);
+  assert.match(text(), /create SKILL\.md/);
+  assert.match(text(), /keep presets\/mine\.md/);
+});
+
+test("enter alone does not confirm and n declines", async (t) => {
+  const { stdin, prompter, text } = fixture(t);
+  const confirmed = prompter.confirm("Apply this plan?");
+  let settled = false;
+  confirmed.finally(() => { settled = true; });
+  await press(stdin, "\r");
+  assert.equal(settled, false);
+  assert.match(text(), /Press y to confirm or n to decline/);
+  await press(stdin, "n");
+  assert.equal(await confirmed, false);
+});
+
+test("setup command labels and wrapped lines fit the terminal and round-trip", async (t) => {
+  const { stdin, stdout, prompter, text } = fixture(t);
+  stdout.columns = 60;
+  const command = displayCommand("claude mcp add --scope user orchestrate -- node 'a path/mcp.mjs' --harness claude-code");
+  const answer = prompter.ask({
+    skill: "alpha",
+    step: { id: "register" },
+    state: "absent",
+    detail: "Registration is missing.",
+    commands: [command],
+    undo: [],
+    env: { ORCHESTRATE_STATE_DIR: "C:/tmp/state" },
+  });
+  await press(stdin, "\x1b[B");
+  await press(stdin, "\r");
+  assert.equal(await answer, "skip");
+  assert.match(text(), /  run:\n/);
+  const printed = text().split("  run:\n")[1].split("\n  env:")[0].split("\n");
+  for (const line of printed) assert.ok(line.length <= stdout.columns, line);
+  assert.deepEqual(tokenize(joinContinuation(printed, command.shell), command.shell), tokenize(command.text, command.shell));
+  assert.match(text(), /env: ORCHESTRATE_STATE_DIR=C:\/tmp\/state/);
+});
+
+test("sandbox setup commands warn and print environment lines before the command", async (t) => {
+  const env = {
+    SKILLS_SANDBOX_ROOT: "C:/tmp/skills-sandbox-deadbeef",
+    CLAUDE_CONFIG_DIR: "C:/tmp/skills-sandbox-deadbeef/claude",
+    DEMO_STATE_DIR: "C:/tmp/skills-sandbox-deadbeef/demo-state",
+    SKILLS_SANDBOX_STATE_ENVS: "DEMO_STATE_DIR",
+  };
+  const { stdin, prompter, text } = fixture(t, env);
+  const answer = prompter.ask({
+    skill: "alpha",
+    step: { id: "register" },
+    state: "absent",
+    commands: [displayCommand("claude mcp list")],
+    undo: [],
+  });
+  await press(stdin, "\x1b[B");
+  await press(stdin, "\r");
+  assert.equal(await answer, "skip");
+  assert.match(text(), /Sandbox C:\/tmp\/skills-sandbox-deadbeef: set the matching environment lines/);
+  assert.match(text(), /\$env:CLAUDE_CONFIG_DIR = 'C:\/tmp\/skills-sandbox-deadbeef\/claude'/);
+  assert.match(text(), /export DEMO_STATE_DIR='C:\/tmp\/skills-sandbox-deadbeef\/demo-state'/);
+  assert.ok(text().indexOf("PowerShell:") < text().indexOf("  run:"));
+});
+
+test("escape on a non-navigable confirm shows a hint and only n declines", async (t) => {
+  const { stdin, prompter, text } = fixture(t);
+  const confirmed = prompter.confirm("Break the held lock?", { back: false });
+  let settled = false;
+  confirmed.finally(() => { settled = true; });
+  await press(stdin, "\x1b");
+  assert.equal(settled, false);
+  assert.match(text(), /Back is not available on this screen/);
+  await press(stdin, "n");
+  assert.equal(await confirmed, false);
+});
+
+test("sandbox is hidden inside a sandbox and status uses the aligned table", async (t) => {
+  const { stdin, prompter, text } = fixture(t, { SKILLS_SANDBOX_ROOT: "C:/tmp/sandbox" });
+  const command = prompter.selectCommand();
+  await press(stdin, "q");
+  await assert.rejects(command, TuiInterruptError);
+  assert.doesNotMatch(text(), /> Sandbox/);
+  await prompter.showStatus({
+    target: "C:/tmp/skills",
+    source: { commit: "abc123" },
+    record: { status: "ok" },
+    skills: [{
+      name: "alpha",
+      state: "clean",
+      version: { installed: "v1", source: "v1" },
+      held: false,
+      retired: false,
+      edited: false,
+      incomplete: null,
+      pendingSetup: [],
+      snapshots: [],
+    }],
+    snapshotBytes: 0,
+  });
+  assert.match(text(), /Name\s+State\s+Installed\s+Source\s+Flags/);
+  assert.match(text(), /alpha\s+clean\s+v1\s+v1/);
+});
+
+test("apply progress accumulates and resets at the next prompt", async (t) => {
+  const { stdin, prompter, text } = fixture(t);
+  await prompter.progress({ skill: "alpha", op: { op: "create", path: "one.txt" } });
+  await prompter.progress({ skill: "alpha", op: { op: "replace", path: "two.txt", to: "three.txt" } });
+  let frame = text().split("\x1b[H\x1b[2J").at(-1);
+  assert.match(frame, /alpha: create one\.txt/);
+  assert.match(frame, /alpha: replace two\.txt -> three\.txt/);
+  const command = prompter.selectCommand();
+  await press(stdin, "q");
+  await assert.rejects(command, TuiInterruptError);
+  frame = text().split("\x1b[H\x1b[2J").at(-1);
+  assert.doesNotMatch(frame, /one\.txt|two\.txt/);
+});
+
+test("q interrupts and close restores raw mode and the cursor", async (t) => {
+  const { stdin, prompter, controller, text } = fixture(t);
+  const answer = prompter.selectCommand();
+  await press(stdin, "q");
+  await assert.rejects(answer, TuiInterruptError);
+  assert.equal(controller.signal.aborted, true);
+  prompter.close();
+  prompter.close();
+  assert.deepEqual(stdin.rawModes, [true, false]);
+  assert.ok(text().endsWith("\x1b[?1049l\x1b[?25h"));
+  assert.equal(stdin.isPaused(), true);
+});

@@ -1,0 +1,38 @@
+{
+  "schema": 2,
+  "protected": ["presets/**"],
+  "keep": [],
+  "requires": [
+    { "kind": "command", "name": "git", "hint": "https://git-scm.com/downloads" }
+  ],
+  "companions": ["orchestrate"],
+  "replaces": [],
+  "externalState": [],
+  "busy": [
+    {
+      "id": "open-orders",
+      "kind": "json-glob",
+      "root": "repo",
+      "glob": ".artifacts/*/overseer/board.json",
+      "match": { "each": "rows", "field": "status", "notIn": ["done", "failed", "cancelled"] },
+      "message": "An overseer board has orders that are not finished in this repository"
+    }
+  ],
+  "steps": [
+    {
+      "id": "guard-path",
+      "type": "check",
+      "kind": "path-exists",
+      "path": "{target}/overseer/hooks/guard.mjs",
+      "expect": "{home}/.claude/skills/overseer/hooks/guard.mjs",
+      "description": "The hook in SKILL.md hardcodes $HOME/.claude/skills/overseer/hooks/guard.mjs; the guard is silently off unless that path is this target's guard"
+    },
+    {
+      "id": "node-on-path",
+      "type": "check",
+      "kind": "command",
+      "name": "node",
+      "description": "The guard hook runs through node on PATH"
+    }
+  ]
+}

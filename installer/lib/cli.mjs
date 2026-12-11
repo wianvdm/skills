@@ -1,0 +1,1178 @@
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { applyPlan } from "./apply.mjs";
+import { configureSkill } from "./configure.mjs";
+import { makeDirectory, removeEmptyDirs } from "./fsops.mjs";
+import { recover } from "./recovery.mjs";
+import { acquireLock, LockError } from "./lock.mjs";
+import { defaultCaseInsensitive, foldKey } from "./paths.mjs";
+import { buildInstallPlan, buildRemovePlan, buildRestorePlan, fingerprint } from "./plan.mjs";
+import { resolveExternalState, runBusyProbes } from "./probes.mjs";
+import { createPrompter, InvalidAnswerError } from "./prompt.mjs";
+import { runSandbox } from "./sandbox.mjs";
+import { BACK, createTuiPrompter } from "./tui-prompter.mjs";
+import { tuiSupported } from "./tui/color.mjs";
+import {
+  emptyRecord, findRecordKey, readRecord, setAsideRecord, writeRecord,
+} from "./record.mjs";
+import { runSetup } from "./setup-runner.mjs";
+import { listSnapshots, pruneSnapshots, snapshotDiskUse } from "./snapshot.mjs";
+import { loadSource } from "./source.mjs";
+import { scanTarget } from "./scan.mjs";
+import {
+  changedNames, compareVersions, comparisonDocument, DEFAULT_REMOTE_URL, managedNames, sourceForUpdate,
+} from "./update.mjs";
+import {
+  helpText, renderComparison, renderPlan, renderResult, renderStatus, writeJson,
+} from "./output.mjs";
+import {
+  RECONNECT_NOTICE, RESTART_NOTICE, resolveTarget,
+} from "../targets/claude-code.mjs";
+
+const MINIMUM_NODE_MAJOR = 22;
+const SKILL_OPTION = "skills".slice(0, -1);
+const DEFAULT_INSTALLER_VERSION = "1.0.0";
+const DECISION_ATTEMPTS_PER_SKILL = 5;
+const MILLISECONDS_PER_DAY = 24 * 60 * 60 * 1000;
+const INSTALLER_VERSION = readInstallerVersion();
+const REPOSITORY_ROOT = path.resolve(fileURLToPath(new URL("../..", import.meta.url)));
+const INSTALLER_PATH = fileURLToPath(new URL("../install.mjs", import.meta.url));
+const COMMANDS = new Set(["status", "check", "update", "install", "remove", "restore", "configure"]);
+const VALUE_OPTIONS = new Map([
+  ["--target", "target"], ["--skill", SKILL_OPTION], ["--on-conflict", "onConflict"],
+  ["--adopt", "adopt"], ["--snapshot", "snapshot"], ["--older-than", "olderThan"],
+  ["--plan-id", "planId"], ["--source", "source"], ["--remote", "remote"], ["--preset", "preset"],
+]);
+const BOOLEAN_OPTIONS = new Map([
+  ["-y", "apply"], ["--apply", "apply"], ["--json", "json"], ["--all", "all"],
+  ["--clean-extras", "cleanExtras"], ["--allow-downgrade", "allowDowngrade"],
+  ["--allow-major", "allowMajor"], ["--even-if-busy", "evenIfBusy"],
+  ["--convert-links", "convertLinks"], ["--leave-setup", "leaveSetup"],
+  ["--break-lock", "breakLock"], ["--set-aside-record", "setAsideRecord"],
+  ["--allow-dirty-source", "allowDirtySource"], ["--repair", "repair"],
+  ["--allow-cross-version", "allowCrossVersion"], ["--prune", "prune"],
+  ["--include-pinned", "includePinned"], ["--version", "version"],
+]);
+
+class CliError extends Error {
+  constructor(exit, message) {
+    super(message);
+    this.exit = exit;
+  }
+}
+
+function readInstallerVersion() {
+  const packagePath = fileURLToPath(new URL("../../package.json", import.meta.url));
+  let contents;
+  try {
+    contents = fs.readFileSync(packagePath, "utf8");
+  } catch (error) {
+    if (isMissingFileError(error)) return DEFAULT_INSTALLER_VERSION;
+    throw new Error(`Cannot read installer package metadata at ${packagePath}: ${error.message}`);
+  }
+  let metadata;
+  try {
+    metadata = JSON.parse(contents);
+  } catch (error) {
+    throw new Error(`Invalid installer package metadata at ${packagePath}: ${error.message}`);
+  }
+  if (typeof metadata?.version !== "string" || !metadata.version) {
+    throw new Error(`Installer package metadata at ${packagePath} must contain a version string.`);
+  }
+  return metadata.version;
+}
+
+function parseArguments(argv) {
+  const flags = {};
+  const positional = [];
+  for (let index = 0; index < argv.length; index += 1) {
+    const argument = argv[index];
+    if (!argument.startsWith("-")) {
+      positional.push(argument);
+      continue;
+    }
+    const equal = argument.indexOf("=");
+    const option = equal === -1 ? argument : argument.slice(0, equal);
+    const booleanOption = BOOLEAN_OPTIONS.get(option);
+    if (booleanOption && equal !== -1) throw new CliError(2, `${option} does not take a value.`);
+    if (booleanOption) {
+      flags[booleanOption] = true;
+      continue;
+    }
+    if (!VALUE_OPTIONS.has(option)) throw new CliError(2, `Unknown option: ${option}`);
+    const value = equal === -1 ? argv[++index] : argument.slice(equal + 1);
+    if (!value) throw new CliError(2, `${option} requires a value.`);
+    const key = VALUE_OPTIONS.get(option);
+    flags[key] = key === SKILL_OPTION && flags[key] ? `${flags[key]},${value}` : value;
+  }
+  const command = positional[0] ?? null;
+  if (command && !COMMANDS.has(command)) throw new CliError(2, `Unknown command: ${command}`);
+  if (command === "configure") {
+    if (positional.length > 2) throw new CliError(2, `Unexpected arguments: ${positional.slice(2).join(" ")}`);
+    if (positional.length === 2) flags.configureSkill = positional[1];
+  } else if (positional.length > 1) {
+    throw new CliError(2, `Unexpected arguments: ${positional.slice(1).join(" ")}`);
+  }
+  if (flags.skill && flags.all) throw new CliError(2, "Use either --skill or --all, not both.");
+  if (flags.onConflict && !["override", "save-mine", "keep-mine"].includes(flags.onConflict)) {
+    throw new CliError(2, "--on-conflict must be override, save-mine, or keep-mine.");
+  }
+  if (flags.adopt && !["snapshot", "leave"].includes(flags.adopt)) {
+    throw new CliError(2, "--adopt must be snapshot or leave.");
+  }
+  if (flags.planId && !/^[0-9a-f]{64}$/i.test(flags.planId)) {
+    throw new CliError(2, "--plan-id must be a 64-character hexadecimal fingerprint.");
+  }
+  return { command, flags };
+}
+
+function createReporter({ stdout, stderr, json, env }) {
+  let update = null;
+  let outputHandler = null;
+  let deferredError = null;
+  return {
+    json,
+    error(message) {
+      if (outputHandler) {
+        deferredError = message;
+        return;
+      }
+      stderr.write(`Error: ${message}\n`);
+    },
+    deferOutput(handler) {
+      outputHandler = handler;
+    },
+    flushError() {
+      outputHandler = null;
+      if (deferredError === null) return null;
+      const message = deferredError;
+      deferredError = null;
+      stderr.write(`Error: ${message}\n`);
+      return message;
+    },
+    notice(message) {
+      if (json) return;
+      if (outputHandler) {
+        outputHandler(String(message).trimEnd().split("\n"));
+        return;
+      }
+      stdout.write(`${message}\n`);
+    },
+    diagnostics(messages) {
+      if (outputHandler) {
+        outputHandler(messages);
+        return;
+      }
+      for (const message of messages) stderr.write(`${message}\n`);
+    },
+    setUpdate(report) {
+      update = comparisonDocument(report);
+    },
+    check(report) {
+      if (json) writeJson(stdout, comparisonDocument(report));
+      else stdout.write(renderComparison(report));
+    },
+    configure(document) {
+      if (json) writeJson(stdout, document);
+      else if (document.created) stdout.write(`${document.preset}\n`);
+    },
+    plan(plan, result = null, { includePlan = true } = {}) {
+      if (json) {
+        writeJson(stdout, { ...(update ?? {}), plan, result });
+        return;
+      }
+      if (update) stdout.write(renderComparison(update));
+      if (includePlan) stdout.write(renderPlan(plan));
+      if (result) stdout.write(renderResult(result, { columns: stdout.isTTY ? stdout.columns : null }));
+    },
+    status(status) {
+      if (json) {
+        writeJson(stdout, status);
+        return;
+      }
+      stdout.write(renderStatus(status, { env, stream: stdout }));
+    },
+  };
+}
+
+function checkNodeVersion() {
+  const major = Number(process.versions.node.split(".")[0]);
+  if (major < MINIMUM_NODE_MAJOR) throw new CliError(3, `Node ${MINIMUM_NODE_MAJOR} or newer is required.`);
+}
+
+function isMissingFileError(error) {
+  return error.code === "ENOENT";
+}
+
+function directoryExists(directory) {
+  try {
+    return fs.statSync(directory).isDirectory();
+  } catch (error) {
+    if (isMissingFileError(error)) return false;
+    throw error;
+  }
+}
+
+function resolveTargetPaths({ flags, env, cwd }) {
+  const targetFlag = flags.target ? path.resolve(cwd, flags.target) : undefined;
+  const resolved = resolveTarget({ targetFlag, env });
+  if (!directoryExists(resolved.configDir)) {
+    throw new CliError(3, `Config directory does not exist: ${resolved.configDir}`);
+  }
+  return resolved;
+}
+
+function resolveExistingSkillsDirectory(skillsDir) {
+  const stat = fs.lstatSync(skillsDir);
+  const resolvedSkillsDir = stat.isSymbolicLink() ? fs.realpathSync(skillsDir) : skillsDir;
+  if (!fs.statSync(resolvedSkillsDir).isDirectory()) {
+    throw new CliError(3, `Target is not a directory: ${resolvedSkillsDir}`);
+  }
+  return resolvedSkillsDir;
+}
+
+function prepareReadTarget(options) {
+  const resolved = resolveTargetPaths(options);
+  let skillsDir = resolved.skillsDir;
+  try {
+    skillsDir = resolveExistingSkillsDirectory(skillsDir);
+  } catch (error) {
+    if (!isMissingFileError(error)) throw error;
+    return { ...resolved, skillsDir, stateDir: path.join(skillsDir, ".skills-installer") };
+  }
+  fs.accessSync(skillsDir, fs.constants.R_OK);
+  return { ...resolved, skillsDir, stateDir: path.join(skillsDir, ".skills-installer") };
+}
+
+async function prepareWriteTarget(options) {
+  const resolved = resolveTargetPaths(options);
+  let skillsDir = resolved.skillsDir;
+  try {
+    skillsDir = resolveExistingSkillsDirectory(skillsDir);
+  } catch (error) {
+    if (!isMissingFileError(error)) throw error;
+    if (options.interactive) {
+      const confirmed = await options.prompter.confirm(`Create missing skills directory ${skillsDir}?`, { back: false });
+      if (confirmed !== true) throw new CliError(3, `Skills directory does not exist: ${skillsDir}`);
+    }
+    makeDirectory(skillsDir);
+  }
+  fs.accessSync(skillsDir, fs.constants.W_OK);
+  return { ...resolved, skillsDir, stateDir: path.join(skillsDir, ".skills-installer") };
+}
+
+function usableRecord(read, installerVersion = INSTALLER_VERSION) {
+  return read.status === "ok" ? read.record : emptyRecord(installerVersion);
+}
+
+function formatHolder(holder) {
+  return `host ${holder.host ?? "unknown"}, pid ${holder.pid ?? "unknown"}, age ${holder.age_ms ?? "unknown"} ms`;
+}
+
+async function lockForWrite({ target, flags, command, interactive, prompter, reporter }) {
+  const options = { stateDir: target.stateDir, command };
+  try {
+    return acquireLock(options);
+  } catch (error) {
+    if (!(error instanceof LockError)) throw error;
+    reporter.diagnostics([`Lock held by ${formatHolder(error.holder)}.`]);
+    if (!interactive && !flags.breakLock) throw new CliError(3, "Use --break-lock to replace the held lock.");
+    if (interactive) {
+      const confirmed = await prompter.confirm("Break the held lock?", { back: false });
+      if (confirmed !== true) throw new CliError(3, "Lock left in place.");
+    }
+    return acquireLock({ ...options, breakLock: true });
+  }
+}
+
+async function loadWriteContext({ target, flags, interactive, prompter, reporter, env, cwd, resolveSource }) {
+  let recordRead = readRecord(target.skillsDir);
+  if (["newer", "unsupported-hash"].includes(recordRead.status)) throw new CliError(3, recordRead.error);
+  if (recordRead.status === "corrupt") {
+    let setAside = Boolean(flags.setAsideRecord);
+    if (!setAside && interactive) setAside = (await prompter.confirm(`Record is corrupt: ${recordRead.error}. Set it aside and adopt from disk?`, { back: false })) === true;
+    if (!setAside) throw new CliError(2, `Record is corrupt: ${recordRead.error}. Use --set-aside-record to continue.`);
+    const aside = setAsideRecord({ target: target.skillsDir, stateDir: target.stateDir });
+    reporter.notice(`Corrupt record set aside: ${aside}`);
+    recordRead = { status: "absent" };
+  }
+  const recovery = recover({
+    target: target.skillsDir,
+    stateDir: target.stateDir,
+    record: usableRecord(recordRead),
+  });
+  reporter.diagnostics(recovery.messages);
+  if (recovery.status === "corrupt" || recovery.status === "incomplete") {
+    throw new CliError(3, "Journal recovery is incomplete; repair the reported skills after resolving the problem.");
+  }
+  recordRead = readRecord(target.skillsDir);
+  const record = usableRecord(recordRead);
+  const source = resolveSource
+    ? await resolveSource({ record })
+    : loadSource({ repoRoot: flags.source ? path.resolve(cwd, flags.source) : REPOSITORY_ROOT });
+  if (source.errors.length) throw new CliError(3, source.errors.join("; "));
+  reportInvalidSkills(source, reporter);
+  if (source.isGit && source.dirty && !flags.allowDirtySource) {
+    throw new CliError(3, "Source checkout is dirty. Commit the source or pass --allow-dirty-source.");
+  }
+  prompter?.setContext({
+    target: target.skillsDir,
+    source: source.commit ?? "unknown",
+    sandboxId: env.SKILLS_SANDBOX_ID,
+  });
+  return {
+    target, source, scan: scanTarget({ target: target.skillsDir, record, source }),
+    recordRead: { ...recordRead, record }, record,
+  };
+}
+
+function reportInvalidSkills(source, reporter) {
+  const messages = [];
+  for (const skill of source.skills) {
+    if (skill.errors.length) messages.push(`Invalid source skill ${skill.name}: ${skill.errors.join("; ")}`);
+  }
+  reporter.diagnostics(messages);
+}
+
+function skillAction(skill, command) {
+  if (command === "remove") return skill.entry ? "remove" : "skip";
+  if (command === "restore") return "restore snapshot";
+  if (skill.state === "absent") return "install";
+  if (skill.state === "unmanaged") return "adopt or leave";
+  if (skill.state === "retired") return "keep; remove separately";
+  if (skill.state === "held") return "resolve held files";
+  if (skill.state === "invalid") return "skip invalid source";
+  return "review update";
+}
+
+function skillHints(skill) {
+  const setup = skill.source?.setup ?? skill.entry;
+  const hints = [];
+  if (skill.linkTarget) hints.push(`link target ${skill.linkTarget}`);
+  if (setup?.protected?.length) hints.push(`protected ${setup.protected.join(", ")}`);
+  if (setup?.keep?.length) hints.push(`kept ${setup.keep.join(", ")}`);
+  if (skill.source?.errors?.length) hints.push(...skill.source.errors);
+  return hints;
+}
+
+function selectionFrom({ flags, interactive, prompter, scan, command, previousSelection }) {
+  if (flags.all) return { all: true, names: [] };
+  if (flags.skill) return { all: false, names: flags.skill.split(",").map((name) => name.trim()).filter(Boolean) };
+  if (!interactive) return null;
+  const previous = new Set(previousSelection?.names?.map((name) => name.toLowerCase()) ?? []);
+  const skills = scan.map((skill) => ({
+    name: skill.name,
+    version: skill.source?.version ?? skill.entry?.version ?? null,
+    state: skill.state,
+    action: skillAction(skill, command),
+    hints: skillHints(skill),
+    checked: Boolean(previousSelection?.all) || previous.has(skill.name.toLowerCase()),
+  }));
+  return prompter.selectSkills(skills);
+}
+
+function selectedSkills({ selection, scan, record }) {
+  if (selection?.all) return scan;
+  if (selection?.names?.length) {
+    return selection.names.map((name) => scan.find((skill) => skill.name.toLowerCase() === name.toLowerCase())).filter(Boolean);
+  }
+  const managed = new Set(Object.keys(record.skills).map((name) => name.toLowerCase()));
+  return scan.filter((skill) => managed.has(skill.name.toLowerCase()));
+}
+
+function sourceSkillNamed(source, name) {
+  return source.skills.find((skill) => skill.name.toLowerCase() === name.toLowerCase());
+}
+
+function recordEntryNamed(record, name) {
+  const key = findRecordKey({ record, name, caseInsensitive: true });
+  return key === null ? undefined : record.skills[key];
+}
+
+function restoreProbeSkills({ context, selection, snapshotId }) {
+  if (selection || !snapshotId) return selectedSkills({ selection, scan: context.scan, record: context.record });
+  return listSnapshots(context.target.stateDir)
+    .filter((snapshot) => snapshot.id === snapshotId || `${snapshot.skill}/${snapshot.id}` === snapshotId)
+    .map((snapshot) => context.scan.find((skill) => skill.name.toLowerCase() === snapshot.skill.toLowerCase()) ?? {
+      name: snapshot.skill,
+      source: sourceSkillNamed(context.source, snapshot.skill),
+      entry: recordEntryNamed(context.record, snapshot.skill),
+    });
+}
+
+function busyResults({ command, flags, selection, context, env, cwd }) {
+  const busy = {};
+  const selected = command === "restore"
+    ? restoreProbeSkills({ context, selection, snapshotId: flags.snapshot })
+    : selectedSkills({ selection, scan: context.scan, record: context.record });
+  for (const skill of selected) {
+    const setup = skill.source?.setup ?? skill.entry?.setup;
+    if (!setup) continue;
+    busy[skill.name] = runBusyProbes({ setup, cwd, env });
+  }
+  return busy;
+}
+
+function decisionsFrom(flags) {
+  return {
+    onConflict: flags.onConflict,
+    adopt: flags.adopt,
+    cleanExtras: Boolean(flags.cleanExtras),
+    allowDowngrade: Boolean(flags.allowDowngrade),
+    allowMajor: Boolean(flags.allowMajor),
+    evenIfBusy: Boolean(flags.evenIfBusy),
+    convertLinks: Boolean(flags.convertLinks),
+    repair: Boolean(flags.repair),
+    allowCrossVersion: Boolean(flags.allowCrossVersion),
+  };
+}
+
+function makePlan({ command, context, selection, flags, busy, decisions = decisionsFrom(flags) }) {
+  const options = {
+    scan: context.scan,
+    source: context.source,
+    record: context.recordRead,
+    selection,
+    decisions,
+    busy,
+    target: context.target.skillsDir,
+    stateDir: context.target.stateDir,
+  };
+  if (command === "remove") return buildRemovePlan(options);
+  if (command === "restore") return buildRestorePlan({ ...options, snapshotId: flags.snapshot });
+  return buildInstallPlan({ ...options, command });
+}
+
+function decisionKey(flag) {
+  return {
+    "--on-conflict": "onConflict", "--adopt": "adopt", "--allow-downgrade": "allowDowngrade",
+    "--allow-major": "allowMajor", "--even-if-busy": "evenIfBusy", "--convert-links": "convertLinks",
+    "--repair": "repair", "--allow-cross-version": "allowCrossVersion",
+  }[flag];
+}
+
+function decisionConsequence(flag, option) {
+  const consequences = {
+    snapshot: "Snapshot local files, then adopt the released files.",
+    leave: "Leave this skill unmanaged and change no files.",
+    override: "Replace conflicting local files with released files.",
+    "save-mine": "Pin a snapshot of local files, then apply released files.",
+    "keep-mine": "Keep local files and hold released replacements as pending.",
+    skip: "Skip this skill and leave its files unchanged.",
+    "leave-setup": "Remove managed files but leave external setup registered.",
+  };
+  if (consequences[option]) return consequences[option];
+  const actions = {
+    "--allow-downgrade": "Allow the older released version for this skill.",
+    "--allow-major": "Allow the major version increase for this skill.",
+    "--even-if-busy": "Continue even though the busy probe reported activity.",
+    "--convert-links": "Replace only the link with managed files; keep its target.",
+    "--repair": "Repair this skill from released files after a snapshot.",
+    "--allow-cross-version": "Restore this snapshot across skill versions.",
+  };
+  return actions[flag] ?? "Apply this decision to the current plan.";
+}
+
+async function recordInteractiveDecision({ skill, prompter, currentDecisions }) {
+  const key = decisionKey(skill.needs.flag);
+  const options = skill.needs.options.map((option) => ({
+    value: option,
+    label: option,
+    consequence: decisionConsequence(skill.needs.flag, option),
+  }));
+  const answer = await prompter.choose(`${skill.name}: ${skill.needs.question}`, options, skill.needs.default);
+  if (answer === BACK) return { back: true };
+  const booleanDecision = ["allowDowngrade", "allowMajor", "evenIfBusy", "convertLinks", "repair", "allowCrossVersion"].includes(key);
+  const value = booleanDecision ? !["skip", "leave"].includes(answer) : answer;
+  currentDecisions.perSkill[skill.name] = { ...currentDecisions.perSkill[skill.name], [key]: value };
+  return { back: false, declined: booleanDecision && !value };
+}
+
+function skipDeclinedGates(plan, declinedNames) {
+  let changed = false;
+  const skills = plan.skills.map((skill) => {
+    if (!declinedNames.has(skill.name.toLowerCase())) return skill;
+    changed = true;
+    return { ...skill, action: "skip", needs: null, exit: 1 };
+  });
+  if (!changed) return plan;
+  const skipped = { ...plan, skills, exit: Math.max(0, ...skills.map((skill) => skill.exit)) };
+  return { ...skipped, fingerprint: fingerprint(skipped, skipped.target) };
+}
+
+async function resolveInteractiveDecisions({ plan, prompter, rebuild, decisions }) {
+  let current = plan;
+  const declinedNames = new Set();
+  const currentDecisions = structuredClone(decisions);
+  currentDecisions.perSkill = {};
+  const maxAttempts = Math.max(1, plan.skills.length * DECISION_ATTEMPTS_PER_SKILL);
+  for (let attempts = 0; attempts < maxAttempts; attempts += 1) {
+    const pending = current.skills.filter((skill) => skill.needs && decisionKey(skill.needs.flag));
+    if (pending.length === 0) return current;
+    for (const skill of pending) {
+      const { back, declined } = await recordInteractiveDecision({ skill, prompter, currentDecisions });
+      if (back) return BACK;
+      if (declined) declinedNames.add(skill.name.toLowerCase());
+      if (!declined) current = rebuild(currentDecisions);
+      current = skipDeclinedGates(current, declinedNames);
+    }
+  }
+  return current;
+}
+
+function reportUnknownSkills(plan, context, reporter) {
+  const unknown = plan.skills.filter((skill) => skill.needs?.flag === "--skill" && skill.reason === "unknown skill");
+  if (!unknown.length) return;
+  const available = context.scan.map((skill) => skill.name).sort().join(", ") || "none";
+  reporter.error(`Unknown skill: ${unknown.map((skill) => skill.name).join(", ")}. Available skills: ${available}`);
+}
+
+function verifyPlanId(plan, flags) {
+  if (flags.planId && plan.fingerprint.toLowerCase() !== flags.planId.toLowerCase()) {
+    throw new CliError(3, "Plan id does not match the current plan; re-plan before applying.");
+  }
+}
+
+function resultWithSetup(result, setup) {
+  return { ...result, setup, notices: [...(result.notices ?? [])] };
+}
+
+async function removeSetup({ plan, context, flags, env, interactive, prompter }) {
+  const setup = {};
+  let exit = 0;
+  for (const skill of plan.skills) {
+    if (skill.action !== "remove") continue;
+    const sourceSkill = sourceSkillNamed(context.source, skill.name);
+    const ask = flags.leaveSetup ? async () => "leave" : interactive ? prompter.ask : null;
+    const outcome = await runSetup({
+      skill: skill.name, sourceSkill, entry: recordEntryNamed(context.record, skill.name), mode: "remove",
+      target: context.target.skillsDir, configDir: context.target.configDir, env, ask,
+    });
+    setup[skill.name] = outcome;
+    exit = Math.max(exit, outcome.exit);
+    if (outcome.exit === 2) break;
+  }
+  return { setup, exit };
+}
+
+function planWithRemoveSetupNeeds(plan, setup) {
+  let changed = false;
+  const skills = plan.skills.map((skill) => {
+    if (setup[skill.name]?.exit !== 2) return skill;
+    changed = true;
+    return {
+      ...skill,
+      exit: 2,
+      needs: {
+        flag: "--leave-setup",
+        question: "Leave external setup registered while removing managed files?",
+        options: ["leave-setup"],
+        default: "leave-setup",
+      },
+    };
+  });
+  if (!changed) return plan;
+  return { ...plan, skills, exit: Math.max(0, ...skills.map((skill) => skill.exit)) };
+}
+
+function setupMode(skill, result) {
+  if (result?.status === "applied") return skill.action === "hold" ? "held" : "applied";
+  if (result?.status !== "skipped") return null;
+  if (skill.action === "hold" && !skill.needs) return "held";
+  if (skill.action === "none" && skill.reason === "up to date") return "applied";
+  return null;
+}
+
+function mergeSetup(record, skill, outcome) {
+  if (!Object.keys(outcome.applied).length && !Object.keys(outcome.declined).length) return record;
+  const next = structuredClone(record);
+  const key = findRecordKey({ record: next, name: skill, caseInsensitive: true });
+  const entry = key === null ? undefined : next.skills[key];
+  if (!entry) return record;
+  entry.setup ??= { applied: {}, declined: {} };
+  entry.setup.applied = { ...entry.setup.applied, ...outcome.applied };
+  entry.setup.declined = { ...entry.setup.declined, ...outcome.declined };
+  return next;
+}
+
+function hasPresetExample(sourceSkill) {
+  return Object.keys(sourceSkill.files).some((relativePath) => {
+    return foldKey(relativePath, true) === foldKey("assets/preset.example.md", true);
+  });
+}
+
+function hasPresets(target, skill) {
+  try {
+    return fs.readdirSync(path.join(target, skill, "presets")).length > 0;
+  } catch (error) {
+    if (isMissingFileError(error)) return false;
+    throw error;
+  }
+}
+
+async function installSetup({ plan, applied, context, env, interactive, prompter }) {
+  const setup = {};
+  let record = applied.record;
+  let exit = 0;
+  const notices = [];
+  for (const skill of plan.skills) {
+    const result = applied.results.find((candidate) => candidate.name === skill.name);
+    const mode = setupMode(skill, result);
+    const sourceSkill = sourceSkillNamed(context.source, skill.name);
+    if (!mode || !sourceSkill) continue;
+    const outcome = await runSetup({
+      skill: skill.name, sourceSkill, entry: recordEntryNamed(record, skill.name), mode,
+      target: context.target.skillsDir, configDir: context.target.configDir, env,
+      ask: interactive ? prompter.ask : null,
+    });
+    setup[skill.name] = outcome;
+    exit = Math.max(exit, outcome.exit);
+    const nextRecord = mergeSetup(record, skill.name, outcome);
+    if (nextRecord !== record) {
+      writeRecord(context.target.skillsDir, nextRecord);
+      record = nextRecord;
+    }
+    if (hasPresetExample(sourceSkill) && !hasPresets(context.target.skillsDir, skill.name)) {
+      notices.push(`${skill.name}: copy assets/preset.example.md to presets/<name>.md`);
+    }
+  }
+  return { setup, record, exit, notices };
+}
+
+function finalExit({ plan, applyExit, setupExit, interrupted }) {
+  if (interrupted) return 130;
+  const pending = Math.max(0, ...plan.skills
+    .filter((skill) => skill.action === "hold" || skill.action === "skip")
+    .map((skill) => skill.exit));
+  return Math.max(applyExit, setupExit, pending);
+}
+
+function commandNotices({ command, env, results, plan }) {
+  const applied = results.filter((result) => result.status === "applied");
+  const notices = applied.length ? [RESTART_NOTICE, RECONNECT_NOTICE] : [];
+  if (command !== "remove") return notices;
+  for (const result of applied) {
+    const skill = plan.skills.find((candidate) => candidate.name.toLowerCase() === result.name.toLowerCase());
+    const externalState = resolveExternalState({ setup: { externalState: skill?.externalState ?? [] }, env });
+    for (const entry of externalState) {
+      notices.push(`External state left untouched: ${entry.path} (${entry.note})`);
+    }
+  }
+  return notices;
+}
+
+function validateCommandFlags({ command, flags, interactive }) {
+  if (command !== "restore" && (flags.prune || flags.snapshot || flags.allowCrossVersion || flags.olderThan || flags.includePinned)) {
+    throw new CliError(2, "Snapshot and prune options require restore.");
+  }
+  if (command === "restore" && flags.prune && flags.snapshot) throw new CliError(2, "Use either --prune or --snapshot.");
+  if (command === "restore" && flags.prune && flags.planId) throw new CliError(2, "--plan-id does not apply to snapshot pruning.");
+  if (command === "restore" && !interactive && !flags.snapshot && !flags.prune) {
+    throw new CliError(2, "restore requires --snapshot <id> in non-interactive mode.");
+  }
+  if (command !== "remove" && flags.leaveSetup) throw new CliError(2, "--leave-setup requires remove.");
+  if (!["install", "update"].includes(command) && flags.repair) throw new CliError(2, "--repair requires install or update.");
+  if (!["check", "update"].includes(command) && flags.remote) throw new CliError(2, "--remote requires check or update.");
+  if (!["check", "update", "install", "configure"].includes(command) && flags.source) {
+    throw new CliError(2, "--source requires check, update, install, or configure.");
+  }
+  if (command !== "configure" && flags.preset) throw new CliError(2, "--preset requires configure.");
+  if (command === "check" && flags.apply) throw new CliError(2, "check does not accept --apply.");
+}
+
+async function runPrune({ context, flags, interactive, prompter, reporter }) {
+  if (flags.olderThan === undefined || !Number.isFinite(Number(flags.olderThan)) || Number(flags.olderThan) < 0) {
+    throw new CliError(2, "--prune requires a non-negative --older-than <days> value.");
+  }
+  if (flags.includePinned && interactive) {
+    const confirmed = await prompter.confirm("Delete old pinned snapshots as well?", { back: false });
+    if (confirmed !== true) throw new CliError(2, "Pinned snapshots were not pruned; confirmation is required.");
+  }
+  const cutoff = Date.now() - Number(flags.olderThan) * MILLISECONDS_PER_DAY;
+  const candidates = listSnapshots(context.target.stateDir).filter((snapshot) => {
+    return Date.parse(snapshot.created_at) < cutoff && (!snapshot.pinned || flags.includePinned);
+  });
+  const plan = {
+    command: "restore", target: context.target.skillsDir,
+    source: { commit: context.source.commit, dirty: context.source.dirty },
+    fingerprint: "prune", skills: [], exit: candidates.length ? 1 : 0,
+    prune: { olderThanDays: Number(flags.olderThan), includePinned: Boolean(flags.includePinned), candidates },
+  };
+  if (!interactive && !flags.apply) {
+    reporter.plan(plan);
+    return plan.exit;
+  }
+  if (interactive) {
+    const reviewed = await prompter.reviewPlan(plan);
+    if (reviewed === BACK) return BACK;
+    const confirmed = await prompter.confirm(`Prune ${candidates.length} snapshots?`, { back: false });
+    if (confirmed !== true) {
+      if (reporter.json) reporter.plan(plan);
+      else await prompter.showResult(null);
+      return plan.exit;
+    }
+  }
+  const removed = pruneSnapshots({
+    stateDir: context.target.stateDir,
+    olderThanDays: Number(flags.olderThan),
+    includePinned: Boolean(flags.includePinned),
+  });
+  const result = { results: [], removed, exit: 0 };
+  await reportCommandResult({ interactive, reporter, prompter, plan, result });
+  return 0;
+}
+
+function publicSnapshot(snapshot) {
+  const { dir, ...value } = snapshot;
+  return value;
+}
+
+function hasEdits(entry, scanSkill) {
+  if (!entry || !scanSkill?.disk) return false;
+  const caseInsensitive = defaultCaseInsensitive();
+  const disk = new Map(Object.entries(scanSkill.disk.files).map(([relativePath, hash]) => {
+    return [foldKey(relativePath, caseInsensitive), hash];
+  }));
+  return Object.entries(entry.files).some(([relativePath, hash]) => {
+    return disk.get(foldKey(relativePath, caseInsensitive)) !== hash;
+  });
+}
+
+function pendingSetup(entry, sourceSkill) {
+  if (!entry || !sourceSkill) return [];
+  return sourceSkill.setup.steps
+    .filter((step) => step.type === "external")
+    .filter((step) => !entry.setup?.applied?.[step.id] && !entry.setup?.declined?.[step.id])
+    .map((step) => step.id);
+}
+
+function statusDocument({ target, source, recordRead, scan }) {
+  const snapshots = listSnapshots(target.stateDir).map(publicSnapshot);
+  const skills = scan.map((skill) => {
+    const entry = skill.entry ?? null;
+    return {
+      name: skill.name,
+      state: skill.state,
+      version: { installed: entry?.version ?? null, source: skill.source?.version ?? null },
+      held: Boolean(entry?.held),
+      hold: entry?.held ?? null,
+      retired: skill.state === "retired",
+      edited: hasEdits(entry, skill),
+      incomplete: entry?.incomplete ?? null,
+      pendingSetup: pendingSetup(entry, skill.source),
+      snapshots: snapshots.filter((snapshot) => snapshot.skill.toLowerCase() === skill.name.toLowerCase()),
+      errors: [...(skill.source?.errors ?? [])],
+    };
+  });
+  return {
+    command: "status", target: target.skillsDir,
+    source: { commit: source.commit, dirty: source.dirty },
+    record: {
+      status: recordRead.status,
+      schema: recordRead.record?.schema ?? null,
+      installer: recordRead.record?.installer ?? null,
+    },
+    skills,
+    snapshots,
+    snapshotBytes: snapshotDiskUse(target.stateDir),
+  };
+}
+
+async function runStatus({ target, reporter, prompter }) {
+  const recordRead = readRecord(target.skillsDir);
+  if (!["absent", "ok"].includes(recordRead.status)) throw new CliError(3, recordRead.error ?? "Record cannot be read.");
+  const record = usableRecord(recordRead);
+  const source = loadSource({ repoRoot: REPOSITORY_ROOT });
+  if (source.errors.length) throw new CliError(3, source.errors.join("; "));
+  reportInvalidSkills(source, reporter);
+  const scan = scanTarget({ target: target.skillsDir, record, source });
+  const status = statusDocument({ target, source, recordRead, scan });
+  if (prompter && !reporter.json) await prompter.showStatus(status);
+  else reporter.status(status);
+  return 0;
+}
+
+function readCommandRecord(target) {
+  const recordRead = readRecord(target.skillsDir);
+  if (!["absent", "ok"].includes(recordRead.status)) throw new CliError(3, recordRead.error ?? "Record cannot be read.");
+  return usableRecord(recordRead);
+}
+
+async function runCheck({ flags, env, cwd, reporter, prompter }) {
+  validateCommandFlags({ command: "check", flags, interactive: false });
+  const target = prepareReadTarget({ flags, env, cwd });
+  const record = readCommandRecord(target);
+  const names = managedNames({ record, selection: flags.skill });
+  const comparison = compareVersions({
+    target: target.skillsDir,
+    names,
+    record,
+    sourcePath: flags.source ? path.resolve(cwd, flags.source) : undefined,
+    url: flags.remote ?? DEFAULT_REMOTE_URL,
+    env,
+    installerVersion: INSTALLER_VERSION,
+  });
+  if (prompter?.showNotice && !reporter.json) await prompter.showNotice(renderComparison(comparison));
+  else reporter.check(comparison);
+  return comparison.skills.some((skill) => skill.changed) ? 1 : 0;
+}
+
+async function runConfigure({ flags, env, cwd, reporter, prompter, interactive }) {
+  validateCommandFlags({ command: "configure", flags, interactive });
+  const target = prepareReadTarget({ flags, env, cwd });
+  fs.accessSync(target.skillsDir, fs.constants.W_OK);
+  const record = readCommandRecord(target);
+  let name = flags.configureSkill;
+  if (!name && !interactive) throw new CliError(2, "configure requires exactly one <skill> argument.");
+  if (!name) {
+    const installed = Object.keys(record.skills);
+    if (installed.length === 0) throw new CliError(2, "configure requires an installed skill.");
+    name = await prompter.choose("Choose a skill to configure.", installed, installed[0]);
+    if (name === BACK) return BACK;
+  }
+  const source = loadSource({ repoRoot: flags.source ? path.resolve(cwd, flags.source) : REPOSITORY_ROOT });
+  if (source.errors.length) throw new CliError(3, source.errors.join("; "));
+  reportInvalidSkills(source, reporter);
+  const outcome = configureSkill({
+    source,
+    record,
+    target: target.skillsDir,
+    name,
+    preset: flags.preset,
+  });
+  if (outcome.document.created && prompter?.showNotice && !reporter.json) await prompter.showNotice(outcome.document.preset);
+  else reporter.configure(outcome.document);
+  if (outcome.error) reporter.error(outcome.error);
+  return outcome.exit;
+}
+
+async function chooseInteractiveSnapshot({ flags, target, prompter }) {
+  if (flags.snapshot) return flags.snapshot;
+  const snapshots = listSnapshots(target.stateDir);
+  if (!snapshots.length) return undefined;
+  const ids = snapshots.map((snapshot) => ({
+    value: `${snapshot.skill}/${snapshot.id}`,
+    label: `${snapshot.skill}/${snapshot.id}`,
+    consequence: `${snapshot.created_at}; ${snapshot.pinned ? "pinned" : "unpinned"}; ${snapshot.bytes} bytes`,
+  }));
+  return prompter.choose("Choose a snapshot to restore.", ids, ids[0].value);
+}
+
+async function reportCommandResult({ interactive, reporter, prompter, plan, result }) {
+  if (interactive && !reporter.json) {
+    await prompter.showResult(result);
+    return;
+  }
+  reporter.plan(plan, result, { includePlan: !interactive });
+}
+
+function cleanupInterruptedNewDirectories({ plan, context }) {
+  for (const skill of plan.skills) {
+    const original = context.scan.find((candidate) => candidate.name.toLowerCase() === skill.name.toLowerCase());
+    if (!["absent", "missing"].includes(original?.state)) continue;
+    removeEmptyDirs(path.join(context.target.skillsDir, skill.name), context.target.skillsDir);
+  }
+}
+
+async function applyConfirmedPlan({ options, context, plan }) {
+  const { command, flags, env, interactive, prompter, reporter, signal, onOp } = options;
+  if (signal?.aborted) return 130;
+  let setup = {};
+  let setupExit = 0;
+  if (command === "remove") {
+    const outcome = await removeSetup({ plan, context, flags, env, interactive, prompter });
+    setup = outcome.setup;
+    setupExit = outcome.exit;
+    if (setupExit === 2) {
+      plan = planWithRemoveSetupNeeds(plan, setup);
+      const result = { results: [], setup, exit: 2, notices: [] };
+      await reportCommandResult({ interactive, reporter, prompter, plan, result });
+      return 2;
+    }
+  }
+  const progress = (event) => {
+    onOp(event);
+    if (interactive) prompter.progress(event);
+  };
+  const applied = await applyPlan({
+    plan,
+    target: context.target.skillsDir,
+    stateDir: context.target.stateDir,
+    record: context.record,
+    source: context.source,
+    signal,
+    onOp: progress,
+  });
+  if (applied.interrupted) cleanupInterruptedNewDirectories({ plan, context });
+  let result = resultWithSetup(applied, setup);
+  if (["install", "update"].includes(command) && !applied.interrupted) {
+    const outcome = await installSetup({ plan, applied, context, env, interactive, prompter });
+    result = { ...result, ...outcome, notices: [...result.notices, ...outcome.notices] };
+    setupExit = outcome.exit;
+  }
+  result.notices.push(...commandNotices({ command, env, results: result.results, plan }));
+  result.exit = finalExit({ plan, applyExit: applied.exit, setupExit, interrupted: applied.interrupted || signal?.aborted });
+  await reportCommandResult({ interactive, reporter, prompter, plan, result });
+  return result.exit;
+}
+
+function emptyUpdatePlan({ context }) {
+  return buildInstallPlan({
+    command: "update",
+    scan: [],
+    source: context.source,
+    record: { record: emptyRecord() },
+    selection: "*",
+    target: context.target.skillsDir,
+    stateDir: context.target.stateDir,
+  });
+}
+
+async function runWriteCommand(options) {
+  const { command, env, cwd, interactive, prompter, reporter } = options;
+  let { flags } = options;
+  let updateComparison = null;
+  validateCommandFlags({ command, flags, interactive });
+  const target = await prepareWriteTarget({ flags, env, cwd, interactive, prompter });
+  const lock = await lockForWrite({ target, flags, command, interactive, prompter, reporter });
+  try {
+    const resolveSource = command === "update" ? ({ record }) => {
+      const names = managedNames({ record, selection: flags.skill });
+      updateComparison = compareVersions({
+        target: target.skillsDir,
+        names,
+        record,
+        sourcePath: flags.source ? path.resolve(cwd, flags.source) : undefined,
+        url: flags.remote ?? DEFAULT_REMOTE_URL,
+        env,
+        installerVersion: INSTALLER_VERSION,
+      });
+      return sourceForUpdate({ target: target.skillsDir, comparison: updateComparison, env });
+    } : null;
+    const context = await loadWriteContext({ target, flags, interactive, prompter, reporter, env, cwd, resolveSource });
+    if (updateComparison) {
+      reporter.setUpdate(updateComparison);
+      const tuiSummary = interactive && !reporter.json && prompter.showNotice;
+      if (tuiSummary) await prompter.showNotice(renderComparison(updateComparison));
+      const names = changedNames(updateComparison);
+      flags = { ...flags, skill: names.join(","), all: false };
+      if (names.length === 0) {
+        if (tuiSummary) await prompter.showNotice("No skill updates.");
+        else reporter.plan(emptyUpdatePlan({ context }));
+        return 0;
+      }
+    }
+    if (flags.prune) return await runPrune({ context, flags, interactive, prompter, reporter });
+    let previousSelection = null;
+    selectionLoop: while (true) {
+      const selection = await selectionFrom({
+        flags, interactive, prompter, scan: context.scan, command, previousSelection,
+      });
+      if (selection === BACK) return BACK;
+      previousSelection = selection;
+      if (command === "remove" && !interactive && selection === null) {
+        throw new CliError(2, "remove requires --skill or --all.");
+      }
+      if (command === "restore") {
+        const snapshot = await chooseInteractiveSnapshot({ flags, target, prompter });
+        if (snapshot === BACK) continue;
+        flags = { ...flags, snapshot };
+      }
+      const busy = busyResults({ command, flags, selection, context, env, cwd });
+      const rebuild = (decisions) => makePlan({ command, context, selection, flags, busy, decisions });
+      const decisions = decisionsFrom(flags);
+      decisionLoop: while (true) {
+        let plan = rebuild(decisions);
+        const hadDecisions = plan.skills.some((skill) => skill.needs && decisionKey(skill.needs.flag));
+        if (interactive) plan = await resolveInteractiveDecisions({ plan, prompter, rebuild, decisions });
+        if (plan === BACK) continue selectionLoop;
+        reportUnknownSkills(plan, context, reporter);
+        verifyPlanId(plan, flags);
+        if (!interactive && !flags.apply) {
+          if (command !== "remove") {
+            reporter.plan(plan);
+            return plan.exit;
+          }
+          const outcome = await removeSetup({ plan, context, flags, env, interactive, prompter });
+          plan = planWithRemoveSetupNeeds(plan, outcome.setup);
+          const exit = Math.max(plan.exit, outcome.exit);
+          reporter.plan(plan, { results: [], setup: outcome.setup, exit, notices: [] });
+          return exit;
+        }
+        if (plan.exit >= 2) {
+          if (interactive && !reporter.json) await prompter.reviewPlan(plan);
+          else reporter.plan(plan);
+          return 2;
+        }
+        if (!interactive) return applyConfirmedPlan({ options, context, plan });
+        const plannedWork = hasPlannedWork(plan);
+        const setupOnly = !plannedWork && hasRecheckableInstallSetup(plan, context);
+        reviewLoop: while (true) {
+          const reviewed = await prompter.reviewPlan(plan);
+          if (reviewed === BACK) {
+            if (hadDecisions) continue decisionLoop;
+            continue selectionLoop;
+          }
+          if (!plannedWork && !setupOnly) {
+            if (reporter.json) reporter.plan(plan, null, { includePlan: false });
+            else {
+              const result = { results: [], notices: ["Nothing to apply."], exit: plan.exit };
+              await prompter.showResult(result);
+            }
+            return plan.exit;
+          }
+          if (plannedWork) {
+            const confirmed = await prompter.confirm("Apply this plan?");
+            if (confirmed === BACK) continue reviewLoop;
+            if (!confirmed) {
+              if (reporter.json) reporter.plan(plan, null, { includePlan: false });
+              else await prompter.showResult(null);
+              return plan.exit;
+            }
+          }
+          return applyConfirmedPlan({ options, context, plan });
+        }
+      }
+    }
+  } finally {
+    lock.release();
+  }
+}
+
+function hasPlannedWork(plan) {
+  return plan.skills.some((skill) => Boolean(
+    skill.unlink || skill.ops.length || skill.snapshots.length || skill.pending
+    || skill.record !== "keep" || skill.removeEmptyDir || skill.migrateFrom
+  ));
+}
+
+function hasRecheckableInstallSetup(plan, context) {
+  if (plan.command !== "install") return false;
+  return plan.skills.some((skill) => {
+    if (skill.action !== "none" || skill.reason !== "up to date") return false;
+    const sourceSkill = sourceSkillNamed(context.source, skill.name);
+    const entry = recordEntryNamed(context.record, skill.name);
+    return sourceSkill?.setup.steps.some((step) => {
+      return step.type === "external" && !entry?.setup?.declined?.[step.id];
+    }) ?? false;
+  });
+}
+
+export async function main(argv = process.argv.slice(2), options = {}) {
+  const {
+    env = process.env, stdin = process.stdin, stdout = process.stdout, stderr = process.stderr,
+    cwd = process.cwd(), signal, onOp = () => {}, prompterOptions = {},
+  } = options;
+  if (argv.includes("--help") || argv.includes("-h")) {
+    stdout.write(helpText());
+    return 0;
+  }
+  const reporter = createReporter({
+    stdout,
+    stderr,
+    json: argv.includes("--json") || argv.some((arg) => arg.startsWith("--json=")),
+    env,
+  });
+  let prompter = null;
+  let exitCode = 0;
+  const controller = new AbortController();
+  const finish = (code) => {
+    exitCode = code;
+    return code;
+  };
+  const abort = () => controller.abort();
+  const forwardSignal = signal ? () => signal.addEventListener("abort", abort, { once: true }) : null;
+  if (signal?.aborted) controller.abort();
+  else forwardSignal?.();
+  process.on("SIGINT", abort);
+  try {
+    checkNodeVersion();
+    if (argv[0] === "sandbox") {
+      return finish(await runSandbox({
+        argv: argv.slice(1),
+        env,
+        io: { stdin, stdout, stderr },
+        installerPath: INSTALLER_PATH,
+      }));
+    }
+    const parsed = parseArguments(argv);
+    if (parsed.flags.version) {
+      stdout.write(`${INSTALLER_VERSION}\n`);
+      return finish(0);
+    }
+    const interactive = Boolean(stdin.isTTY) && !parsed.flags.apply;
+    if (interactive) {
+      const prompterSettings = {
+        ...prompterOptions, stdin, stdout, env, signal: controller.signal, onInterrupt: abort,
+      };
+      const useTui = !parsed.flags.json && tuiSupported({ env, stdin, stdout });
+      prompter = useTui ? createTuiPrompter(prompterSettings) : createPrompter(prompterSettings);
+      if (prompter.isTui) reporter.deferOutput(prompter.deferOutput);
+      const targetFlag = parsed.flags.target ? path.resolve(cwd, parsed.flags.target) : undefined;
+      const target = resolveTarget({ targetFlag, env });
+      const source = loadSource({ repoRoot: REPOSITORY_ROOT });
+      prompter.setContext({
+        target: target.skillsDir,
+        source: source.commit ?? "unknown",
+        sandboxId: env.SKILLS_SANDBOX_ID,
+      });
+    }
+    let requestedCommand = parsed.command;
+    let showInitialStatus = requestedCommand === null && interactive && !prompter.isTui;
+    while (true) {
+      if (showInitialStatus) {
+        const target = prepareReadTarget({ flags: parsed.flags, env, cwd });
+        await runStatus({ target, reporter, prompter });
+        showInitialStatus = false;
+      }
+      const command = requestedCommand ?? (interactive ? await prompter.selectCommand() : "status");
+      if (command === "sandbox") {
+        prompter?.close();
+        prompter = null;
+        return finish(await runSandbox({
+          argv: [], env, io: { stdin, stdout, stderr }, installerPath: INSTALLER_PATH,
+        }));
+      }
+      if (command === "check") {
+        return finish(await runCheck({ flags: parsed.flags, env, cwd, reporter, prompter }));
+      }
+      if (command === "configure") {
+        const exit = await runConfigure({ flags: parsed.flags, env, cwd, reporter, prompter, interactive });
+        if (exit !== BACK) return finish(exit);
+        requestedCommand = null;
+        continue;
+      }
+      if (command === "status") {
+        if (parsed.flags.apply) throw new CliError(2, "status is read-only and does not accept --apply.");
+        const target = prepareReadTarget({ flags: parsed.flags, env, cwd });
+        return finish(await runStatus({ target, reporter, prompter }));
+      }
+      const exit = await runWriteCommand({
+        command, flags: parsed.flags, env, cwd, interactive, prompter, reporter,
+        signal: controller.signal, onOp,
+      });
+      if (exit !== BACK) return finish(controller.signal.aborted ? 130 : exit);
+      requestedCommand = null;
+    }
+  } catch (error) {
+    if (controller.signal.aborted) return finish(130);
+    reporter.error(error instanceof Error ? error.message : String(error));
+    if (error instanceof InvalidAnswerError) return finish(2);
+    if (error instanceof CliError) return finish(error.exit);
+    return finish(Number.isInteger(error?.exit) ? error.exit : 3);
+  } finally {
+    process.removeListener("SIGINT", abort);
+    signal?.removeEventListener("abort", abort);
+    const tui = prompter?.isTui ? prompter : null;
+    prompter?.close();
+    const errorMessage = reporter.flushError();
+    if (tui) {
+      const lines = exitCode === 130 || errorMessage !== null ? tui.deferredSummary() : tui.summary();
+      if (exitCode === 130) lines.push("Interrupted.");
+      if (lines.length) stdout.write(`${lines.join("\n")}\n`);
+      stdout.write(`exit ${exitCode}\n`);
+    }
+  }
+}

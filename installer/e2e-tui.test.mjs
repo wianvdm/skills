@@ -1,0 +1,521 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { PassThrough } from "node:stream";
+import { setTimeout as delay } from "node:timers/promises";
+
+import { acquireLock } from "./lib/lock.mjs";
+import { createSnapshot } from "./lib/snapshot.mjs";
+import {
+  makeCliFixture as fixture, read, readInstalledRecord as record, write,
+} from "./test-support.mjs";
+
+const SETTLE_MS = 60;
+const WAIT_TIMEOUT_MS = 5000;
+const INTERRUPTED_EXIT = 130;
+const DOWN = "\x1b[B";
+const ENTER = "\r";
+const ESC = "\x1b";
+const CTRL_C = "\x03";
+const RESTORE_TERMINAL = "\x1b[?1049l\x1b[?25h";
+const SETUP = {
+  schema: 2,
+  steps: [{
+    id: "register", type: "external", description: "register fixture",
+    probe: {
+      kind: "json-key", file: "{target}/setup-probe.json", keyPath: ["registered"],
+      expect: { command: "{node}", args: ["{skillDir}/scripts/server.mjs", "--harness", "claude-code"] },
+    },
+    command: ["claude", "mcp", "add", "--scope", "user", "alpha", "--", "{node}", "{skillDir}/scripts/server.mjs", "--harness", "claude-code"],
+    undo: ["claude", "mcp", "remove", "alpha"],
+  }],
+};
+
+class FakeInput extends PassThrough {
+  constructor() {
+    super();
+    this.isTTY = true;
+    this.rawModes = [];
+  }
+
+  setRawMode(value) {
+    this.rawModes.push(value);
+    return this;
+  }
+}
+
+class FakeOutput extends PassThrough {
+  constructor(columns = 100) {
+    super();
+    this.isTTY = true;
+    this.columns = columns;
+    this.rows = 40;
+  }
+}
+
+function textWaiter(stdout, state) {
+  return (text) => new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      stdout.removeListener("data", check);
+      reject(new Error(`Timed out waiting for ${JSON.stringify(text)} in:\n${state.output}`));
+    }, WAIT_TIMEOUT_MS);
+    function check() {
+      const index = state.output.indexOf(text, state.offset);
+      if (index < 0) return;
+      clearTimeout(timeout);
+      stdout.removeListener("data", check);
+      state.offset = state.output.length;
+      resolve();
+    }
+    stdout.on("data", check);
+    check();
+  });
+}
+
+async function drive(run, args, actions, options = {}) {
+  const stdin = new FakeInput();
+  const stdout = new FakeOutput(options.columns);
+  const state = { output: "", offset: 0, combined: "" };
+  let stderr = "";
+  stdout.on("data", (chunk) => {
+    const text = chunk.toString("utf8");
+    state.output += text;
+    state.combined += text;
+  });
+  const waitFor = textWaiter(stdout, state);
+  const mainOptions = {
+    stdin,
+    stdout,
+    stderr: { write: (chunk) => {
+      stderr += chunk;
+      state.combined += chunk;
+    } },
+    prompterOptions: { staleInputWindowMs: 0 },
+  };
+  if (options.env) mainOptions.env = options.env;
+  const completion = run(args, mainOptions);
+  for (const action of actions) {
+    if (action.immediate) {
+      queueMicrotask(() => stdin.write(action.key));
+      continue;
+    }
+    await waitFor(action.text);
+    if (action.settle !== false) await delay(SETTLE_MS);
+    stdin.write(action.key);
+  }
+  const result = await completion;
+  return { ...result, stdin, stdout, stderr, output: state.output, combined: state.combined };
+}
+
+function selectAllAndReview() {
+  return [
+    { text: "Select at least one skill.", key: "a" },
+    { text: "[x] alpha", key: ENTER },
+    { text: "Plan review", key: ENTER },
+  ];
+}
+
+function confirmInstall() {
+  return [...selectAllAndReview(), { text: "Apply this plan?", key: "y" }];
+}
+
+function assertRestored(result) {
+  assert.deepEqual(result.stdin.rawModes, [true, false]);
+  assert.equal(result.stdin.isPaused(), true);
+  assert.ok(result.output.includes(RESTORE_TERMINAL), result.output);
+  assert.equal(result.output.split(RESTORE_TERMINAL).length - 1, 1);
+}
+
+function assertNoInstall(box, output = "") {
+  assert.equal(fs.existsSync(path.join(box.target, "alpha")), false, output);
+  assert.equal(fs.existsSync(path.join(box.target, ".skills-install.json")), false, output);
+  assert.equal(fs.existsSync(path.join(box.stateDir, "lock")), false, output);
+}
+
+function makeAdoptionTarget(box) {
+  write(box.target, "alpha/SKILL.md", read(box.repo, "skills/alpha/SKILL.md"));
+  write(box.target, "alpha/a.txt", "mine");
+}
+
+async function adoptionFixture(t) {
+  const fixtureValue = await fixture(t);
+  makeAdoptionTarget(fixtureValue.box);
+  return fixtureValue;
+}
+
+test("a full TUI install walk applies only after explicit y and NO_COLOR emits no SGR", async (t) => {
+  const { box, run } = await fixture(t);
+  const result = await drive(run, ["install"], confirmInstall(), { env: { ...box.env, NO_COLOR: "1" } });
+  assert.equal(result.exit, 0, result.stderr);
+  assert.equal(read(box.target, "alpha/a.txt"), "a");
+  assert.deepEqual(Object.keys(record(box).skills), ["alpha"]);
+  assert.match(result.output, /step 2 of 7 · Skills/);
+  assert.match(result.output, /step 4 of 7 · Plan review/);
+  assert.match(result.output, /step 5 of 7 · Confirm/);
+  assert.match(result.output, /step 6 of 7 · Apply/);
+  assert.match(result.output, /alpha: applied/);
+  assert.doesNotMatch(result.output, /\x1b\[[0-9;]*m/);
+  assertRestored(result);
+  const restoreIndex = result.output.lastIndexOf(RESTORE_TERMINAL);
+  assert.ok(result.output.indexOf("alpha: applied", restoreIndex) > restoreIndex);
+  assert.ok(result.output.endsWith("Exit: 0\nexit 0\n"));
+});
+
+test("enter alone on confirm neither applies nor submits", async (t) => {
+  const { box, run } = await fixture(t);
+  const result = await drive(run, ["install"], [
+    ...selectAllAndReview(),
+    { text: "Apply this plan?", key: ENTER },
+    { text: "Press y to confirm or n to decline.", key: "n" },
+  ]);
+  assert.equal(result.exit, 1, result.stderr);
+  assert.match(result.output, /Not applied/);
+  assertNoInstall(box);
+  assertRestored(result);
+});
+
+test("escape on create-directory confirmation shows a hint and only n declines", async (t) => {
+  const { box, run } = await fixture(t);
+  fs.rmSync(box.target, { recursive: true });
+  const result = await drive(run, ["install"], [
+    { text: "Create missing skills directory", key: ESC },
+    { text: "Back is not available on this screen.", key: "n" },
+  ]);
+  assert.equal(result.exit, 3, result.stderr);
+  assert.equal(fs.existsSync(box.target), false);
+  assertRestored(result);
+  const restoreIndex = result.combined.lastIndexOf(RESTORE_TERMINAL);
+  assert.ok(result.combined.indexOf("Error:", restoreIndex) > restoreIndex, result.combined);
+  assert.ok(result.output.endsWith("exit 3\n"));
+});
+
+test("lock diagnostics stay in the confirm frame and final summary", async (t) => {
+  const { box, run } = await fixture(t);
+  const lock = acquireLock({ stateDir: box.stateDir, command: "install" });
+  t.after(() => lock.release());
+  const result = await drive(run, ["install"], [
+    { text: "Break the held lock?", key: ESC },
+    { text: "Back is not available on this screen.", key: "n" },
+  ]);
+  assert.equal(result.exit, 3, result.stderr);
+  assert.equal(fs.existsSync(path.join(box.stateDir, "lock")), true);
+  assertRestored(result);
+  const restoreIndex = result.output.lastIndexOf(RESTORE_TERMINAL);
+  const beforeRestore = result.output.slice(0, restoreIndex);
+  const frames = beforeRestore.split("\x1b[H\x1b[2J").filter((frame) => frame.includes("Lock held by"));
+  assert.equal(frames.length, 2, result.output);
+  for (const frame of frames) {
+    assert.ok(frame.indexOf("Lock held by") < frame.indexOf("Break the held lock?"), frame);
+  }
+  assert.doesNotMatch(result.stderr, /Lock held by/);
+  const summary = result.output.slice(restoreIndex + RESTORE_TERMINAL.length);
+  assert.equal(summary.split("Lock held by").length - 1, 1, result.output);
+  assert.match(summary, /Lock held by [^\n]+\nexit 3\n/);
+});
+
+test("notices render in the next TUI frame and summary but retain plain output", async (t) => {
+  const { box, run } = await fixture(t);
+  write(box.target, ".skills-install.json", "{broken");
+  const result = await drive(run, ["install", "--all"], [
+    { text: "Record is corrupt:", key: "y" },
+    { text: "Plan review", key: "q" },
+  ]);
+  assert.equal(result.exit, INTERRUPTED_EXIT, result.stderr);
+  assertRestored(result);
+  const restoreIndex = result.output.lastIndexOf(RESTORE_TERMINAL);
+  const beforeRestore = result.output.slice(0, restoreIndex);
+  const frames = beforeRestore.split("\x1b[H\x1b[2J").filter((frame) => frame.includes("Corrupt record set aside:"));
+  assert.equal(frames.length, 1, result.output);
+  assert.ok(frames[0].indexOf("Corrupt record set aside:") < frames[0].lastIndexOf("Plan review"), frames[0]);
+  assert.match(result.output.slice(restoreIndex + RESTORE_TERMINAL.length), /Corrupt record set aside: [^\n]+\nInterrupted\.\nexit 130\n/);
+  assert.doesNotMatch(result.stderr, /Corrupt record set aside:/);
+
+  const plainFixture = await fixture(t);
+  write(plainFixture.box.target, ".skills-install.json", "{broken");
+  const plain = await drive(plainFixture.run, ["install", "--all"], [
+    { text: "Record is corrupt:", key: "yes\n" },
+    { text: "Apply this plan?", key: "no\n" },
+  ], { columns: 50 });
+  assert.equal(plain.exit, 1, plain.stderr);
+  assert.match(plain.output, /(?:^|\n)Corrupt record set aside: [^\n]+\n/);
+  assert.equal(plain.output.split("Corrupt record set aside:").length - 1, 1);
+  assert.doesNotMatch(plain.output, /\x1b\[\?1049[hl]/);
+  assert.equal(plain.stderr, "");
+});
+
+test("escape on corrupt-record confirmation shows a hint and preserves the record", async (t) => {
+  const { box, run } = await fixture(t);
+  write(box.target, ".skills-install.json", "{broken");
+  const result = await drive(run, ["install"], [
+    { text: "Record is corrupt:", key: ESC },
+    { text: "Back is not available on this screen.", key: "n" },
+  ]);
+  assert.equal(result.exit, 2, result.stderr);
+  assert.equal(read(box.target, ".skills-install.json"), "{broken");
+  assert.equal(fs.existsSync(path.join(box.stateDir, "lock")), false);
+  assertRestored(result);
+});
+
+test("escape on prune confirmation shows a hint and preserves snapshots", async (t) => {
+  const { box, run } = await fixture(t);
+  write(box.target, "alpha/a.txt", "mine");
+  const snapshot = createSnapshot({
+    stateDir: box.stateDir,
+    skill: "alpha",
+    fromDir: path.join(box.target, "alpha"),
+    files: ["a.txt"],
+    pinned: false,
+    version: "v1.0.0",
+    reason: "test",
+    now: new Date(0),
+  });
+  const result = await drive(run, ["restore", "--prune", "--older-than", "0"], [
+    { text: "Plan review", key: ENTER },
+    { text: "Prune 1 snapshots?", key: ESC },
+    { text: "Back is not available on this screen.", key: "n" },
+  ]);
+  assert.equal(result.exit, 1, result.stderr);
+  assert.equal(fs.existsSync(snapshot.dir), true);
+  assert.equal(fs.existsSync(path.join(box.stateDir, "lock")), false);
+  assertRestored(result);
+});
+
+test("escape from Skills returns to Command and releases the lock", async (t) => {
+  const { box, run } = await fixture(t);
+  const result = await drive(run, ["install"], [
+    { text: "Select at least one skill.", key: ESC },
+    { text: "Choose a command.", key: "q" },
+  ]);
+  assert.equal(result.exit, INTERRUPTED_EXIT, result.stderr);
+  assertNoInstall(box);
+  assertRestored(result);
+});
+
+test("escape from Decisions returns to Skills and displays option consequences", async (t) => {
+  const { box, run } = await adoptionFixture(t);
+  const result = await drive(run, ["install"], [
+    { text: "Select at least one skill.", key: "a" },
+    { text: "[x] alpha", key: ENTER },
+    { text: "Snapshot and adopt this skill?", key: "\x1b[A" },
+    { text: "Snapshot local files, then adopt the released files.", key: ESC },
+    { text: "Select at least one skill.", key: "q" },
+  ]);
+  assert.equal(result.exit, INTERRUPTED_EXIT, result.stderr);
+  assert.match(result.output, /Snapshot local files, then adopt the released files/);
+  assert.match(result.output, /Leave this skill unmanaged and change no files/);
+  assert.equal(read(box.target, "alpha/a.txt"), "mine");
+  assert.equal(fs.existsSync(path.join(box.target, ".skills-install.json")), false);
+  assert.equal(fs.existsSync(path.join(box.stateDir, "lock")), false);
+  assertRestored(result);
+});
+
+test("escape from Plan review returns to Skills without writes", async (t) => {
+  const { box, run } = await fixture(t);
+  const result = await drive(run, ["install"], [
+    { text: "Select at least one skill.", key: "a" },
+    { text: "[x] alpha", key: ENTER },
+    { text: "Plan review", key: ESC },
+    { text: "Select at least one skill.", key: "q" },
+  ]);
+  assert.equal(result.exit, INTERRUPTED_EXIT, result.stderr);
+  assertNoInstall(box);
+  assertRestored(result);
+});
+
+test("escape from Confirm returns to Plan review without writes", async (t) => {
+  const { box, run } = await fixture(t);
+  const result = await drive(run, ["install"], [
+    ...selectAllAndReview(),
+    { text: "Apply this plan?", key: ESC },
+    { text: "Plan review", key: "q" },
+  ]);
+  assert.equal(result.exit, INTERRUPTED_EXIT, result.stderr);
+  assertNoInstall(box);
+  assertRestored(result);
+});
+
+for (const keyName of ["q", "ctrl-c"]) {
+  const key = keyName === "q" ? "q" : CTRL_C;
+  test(`${keyName} at Command exits 130 and restores the terminal`, async (t) => {
+    const { box, run } = await fixture(t);
+    const result = await drive(run, [], [{ text: "Choose a command.", key }]);
+    assert.equal(result.exit, INTERRUPTED_EXIT, result.stderr);
+    assertNoInstall(box);
+    assertRestored(result);
+    const restoreIndex = result.output.lastIndexOf(RESTORE_TERMINAL);
+    assert.ok(result.output.indexOf("Interrupted.", restoreIndex) > restoreIndex);
+    assert.ok(result.output.endsWith("Interrupted.\nexit 130\n"));
+  });
+
+  test(`${keyName} at Skills exits 130 and releases the lock`, async (t) => {
+    const { box, run } = await fixture(t);
+    const result = await drive(run, ["install"], [{ text: "Select at least one skill.", key }]);
+    assert.equal(result.exit, INTERRUPTED_EXIT, result.stderr);
+    assertNoInstall(box);
+    assertRestored(result);
+  });
+
+  test(`${keyName} at Decisions exits 130 without adoption writes`, async (t) => {
+    const { box, run } = await adoptionFixture(t);
+    const result = await drive(run, ["install"], [
+      { text: "Select at least one skill.", key: "a" },
+      { text: "[x] alpha", key: ENTER },
+      { text: "Snapshot and adopt this skill?", key },
+    ]);
+    assert.equal(result.exit, INTERRUPTED_EXIT, result.stderr);
+    assert.equal(read(box.target, "alpha/a.txt"), "mine");
+    assert.equal(fs.existsSync(path.join(box.target, ".skills-install.json")), false);
+    assert.equal(fs.existsSync(path.join(box.stateDir, "lock")), false);
+    assertRestored(result);
+  });
+
+  test(`${keyName} at Plan review exits 130 without writes`, async (t) => {
+    const { box, run } = await fixture(t);
+    const result = await drive(run, ["install"], [
+      { text: "Select at least one skill.", key: "a" },
+      { text: "[x] alpha", key: ENTER },
+      { text: "Plan review", key },
+    ]);
+    assert.equal(result.exit, INTERRUPTED_EXIT, result.stderr);
+    assertNoInstall(box);
+    assertRestored(result);
+  });
+
+  test(`${keyName} at Confirm exits 130 without writes`, async (t) => {
+    const { box, run } = await fixture(t);
+    const result = await drive(run, ["install"], [
+      ...selectAllAndReview(),
+      { text: "Apply this plan?", key },
+    ]);
+    assert.equal(result.exit, INTERRUPTED_EXIT, result.stderr);
+    assertNoInstall(box);
+    assertRestored(result);
+  });
+
+  test(`${keyName} during Apply staging exits 130 without writes`, async (t) => {
+    const { box, run } = await fixture(t);
+    const result = await drive(run, ["install"], [
+      ...confirmInstall(),
+      { immediate: true, key },
+    ]);
+    assert.equal(result.exit, INTERRUPTED_EXIT, result.stderr);
+    assertNoInstall(box, result.output);
+    assertRestored(result);
+  });
+
+  test(`${keyName} at Setup exits 130 and releases the lock`, async (t) => {
+    const { box, run } = await fixture(t, {
+      alpha: { version: "v1.0.0", files: { "a.txt": "a" }, setup: SETUP },
+    });
+    const result = await drive(run, ["install"], [
+      ...confirmInstall(),
+      { text: "external registration is absent", key },
+    ]);
+    assert.equal(result.exit, INTERRUPTED_EXIT, result.stderr);
+    assert.equal(fs.existsSync(path.join(box.stateDir, "lock")), false);
+    assertRestored(result);
+  });
+}
+
+test("q after the first Apply operation rolls back and removes the new empty skill directory", async (t) => {
+  const { box, run } = await fixture(t);
+  const result = await drive(run, ["install"], [
+    ...confirmInstall(),
+    { text: "alpha: create", key: "q", settle: false },
+  ]);
+  assert.equal(result.exit, INTERRUPTED_EXIT, result.stderr);
+  assertNoInstall(box, result.output);
+  assertRestored(result);
+});
+
+test("the command menu is first and Status alone renders and summarizes the table", async (t) => {
+  const { box, run } = await fixture(t);
+  const result = await drive(run, [], [{ text: "Choose a command.", key: ENTER }], {
+    env: { ...box.env, NO_COLOR: "1" },
+  });
+  assert.equal(result.exit, 0, result.stderr);
+  const menuIndex = result.output.indexOf("Choose a command.");
+  const tableIndex = result.output.indexOf("Name   State");
+  assert.ok(menuIndex >= 0, result.output);
+  assert.ok(tableIndex > menuIndex, result.output);
+  assert.doesNotMatch(result.output.slice(0, menuIndex), /Target:|Name\s+State/);
+  assert.match(result.output.slice(tableIndex), /alpha\s+absent/);
+  assertRestored(result);
+  const restoreIndex = result.output.lastIndexOf(RESTORE_TERMINAL);
+  assert.ok(result.output.indexOf("Snapshot disk use:", restoreIndex) > restoreIndex);
+  assert.ok(result.output.endsWith("exit 0\n"));
+});
+
+test("apply and JSON on a TTY never enter the alternate screen", async (t) => {
+  const { run } = await fixture(t);
+  const applied = await drive(run, ["install", "--all", "--apply"], []);
+  assert.equal(applied.exit, 0, applied.stderr);
+  assert.doesNotMatch(applied.output, /\x1b\[\?1049[hl]/);
+  const json = await drive(run, ["status", "--json"], []);
+  assert.equal(json.exit, 0, json.stderr);
+  assert.doesNotMatch(json.output, /\x1b\[\?1049[hl]/);
+  assert.equal(JSON.parse(json.output).command, "status");
+});
+
+test("a narrow terminal uses the numbered prompter without raw mode", async (t) => {
+  const { box, run } = await fixture(t);
+  const result = await drive(run, ["install"], [
+    { text: "Available skills:", key: "a\n" },
+    { text: "Apply this plan?", key: "yes\n" },
+  ], { columns: 50 });
+  assert.equal(result.exit, 0, result.stderr);
+  assert.match(result.output, /  1\) alpha/);
+  assert.match(result.output, /alpha: applied/);
+  assert.doesNotMatch(result.output, /\x1b\[\?25l/);
+  assert.doesNotMatch(result.output, /\x1b\[\?1049[hl]/);
+  assert.equal(read(box.target, "alpha/a.txt"), "a");
+});
+
+test("sandbox is hidden from the menu inside a sandbox and the header shows its id", async (t) => {
+  const { box, run } = await fixture(t);
+  const env = { ...box.env, SKILLS_SANDBOX_ROOT: box.root, SKILLS_SANDBOX_ID: "deadbeef" };
+  const result = await drive(run, [], [{ text: "Choose a command.", key: "q" }], { env });
+  assert.equal(result.exit, INTERRUPTED_EXIT, result.stderr);
+  assert.match(result.output, /sandbox deadbeef/);
+  assert.doesNotMatch(result.output, /> Sandbox/);
+  assertRestored(result);
+});
+
+test("the command menu launches sandbox and restores the parent terminal", async (t) => {
+  const { box, run } = await fixture(t);
+  const tmpRoot = path.join(box.root, "menu-sandboxes");
+  fs.mkdirSync(tmpRoot, { recursive: true });
+  const env = { ...box.env, TMP: tmpRoot, TEMP: tmpRoot, TMPDIR: tmpRoot };
+  const actions = Array.from({ length: 7 }, () => ({ text: "Choose a command.", key: DOWN }));
+  actions.push({ text: "Choose a command.", key: ENTER });
+  const result = await drive(run, [], actions, { env });
+  assert.equal(result.exit, 0, result.stderr);
+  assert.equal(fs.readdirSync(tmpRoot).length, 1);
+  assert.match(result.output, /> Sandbox/);
+  assert.deepEqual(result.stdin.rawModes, [true, false]);
+  assert.match(result.output, /\x1b\[\?25h/);
+  assert.equal(result.stdin.isPaused(), true);
+});
+
+test("install.mjs sandbox creates an isolated target for its subcommand", async (t) => {
+  const { box } = await fixture(t);
+  const tmpRoot = path.join(box.root, "sandboxes");
+  fs.mkdirSync(tmpRoot, { recursive: true });
+  const env = { ...box.env, TMP: tmpRoot, TEMP: tmpRoot, TMPDIR: tmpRoot };
+  const child = spawnSync(process.execPath, [
+    path.join(box.repo, "installer", "install.mjs"), "sandbox", "--seed", "empty", "--json", "status",
+  ], {
+    cwd: box.repo, env, encoding: "utf8", timeout: WAIT_TIMEOUT_MS, killSignal: "SIGKILL", windowsHide: true,
+  });
+  assert.equal(child.status, 0, child.stderr);
+  assert.match(child.stderr, /PowerShell:/);
+  assert.match(child.stderr, /POSIX:/);
+  const status = JSON.parse(child.stdout);
+  assert.notEqual(status.target, box.target);
+  assert.equal(status.sandbox.root, path.dirname(path.dirname(status.target)));
+  assert.equal(status.sandbox.env.CLAUDE_CONFIG_DIR, path.dirname(status.target));
+  assert.ok(status.target.startsWith(tmpRoot), status.target);
+  assert.equal(fs.existsSync(path.join(box.target, ".skills-install.json")), false);
+});

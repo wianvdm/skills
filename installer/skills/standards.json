@@ -1,0 +1,11 @@
+{
+  "schema": 2,
+  "protected": ["presets/**"],
+  "keep": [],
+  "requires": [],
+  "companions": [],
+  "replaces": [],
+  "externalState": [],
+  "busy": [],
+  "steps": []
+}

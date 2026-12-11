@@ -1,0 +1,140 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import { KEY } from "./keys.mjs";
+import { initialState, reduce } from "./reducer.mjs";
+
+const options = [
+  { value: "a", label: "Alpha" },
+  { value: "b", label: "Beta" },
+  { value: "c", label: "Gamma" },
+];
+
+function select(overrides = {}) {
+  return { kind: "select", title: "Select", prompt: "Choose.", options, ...overrides };
+}
+
+function checkbox(overrides = {}) {
+  return { kind: "checkbox", title: "Skills", prompt: "Choose.", options, ...overrides };
+}
+
+test("select honours its initial value and submits the focused value", () => {
+  const state = initialState(select({ initial: "b" }));
+  assert.equal(state.cursor, 1);
+  assert.deepEqual(reduce(state, KEY.ENTER).outcome, { type: "submit", value: "b" });
+});
+
+test("up and down clamp at both ends without mutating state", () => {
+  const initial = initialState(select());
+  const unchanged = reduce(initial, KEY.UP);
+  assert.equal(unchanged.cursor, 0);
+  assert.notEqual(unchanged, initial);
+  const middle = reduce(unchanged, KEY.DOWN);
+  const end = reduce(reduce(middle, KEY.DOWN), KEY.DOWN);
+  assert.equal(middle.cursor, 1);
+  assert.equal(end.cursor, 2);
+  assert.equal(initial.cursor, 0);
+});
+
+test("checkbox space toggles the focused value and a toggles all or none", () => {
+  const screen = checkbox({ options: options.map((option) => ({ ...option, checked: option.value === "b" })) });
+  const initial = initialState(screen);
+  assert.deepEqual(initial.checked, ["b"]);
+  const toggled = reduce(initial, KEY.SPACE);
+  assert.deepEqual(toggled.checked, ["a", "b"]);
+  assert.deepEqual(initial.checked, ["b"]);
+  const all = reduce(toggled, KEY.ALL);
+  assert.deepEqual(all.checked, ["a", "b", "c"]);
+  const none = reduce(all, KEY.ALL);
+  assert.deepEqual(none.checked, []);
+  const allAgain = reduce(none, KEY.ALL);
+  assert.deepEqual(allAgain.checked, ["a", "b", "c"]);
+  const withoutBeta = reduce(reduce(allAgain, KEY.DOWN), KEY.SPACE);
+  assert.deepEqual(withoutBeta.checked, ["a", "c"]);
+  assert.deepEqual(reduce(withoutBeta, KEY.ENTER).outcome, { type: "submit", value: ["a", "c"] });
+});
+
+test("enter on an empty checkbox shows an error and does not submit", () => {
+  const state = initialState(checkbox());
+  const next = reduce(state, KEY.ENTER);
+  assert.equal(next.outcome, null);
+  assert.match(next.error, /at least one/);
+  assert.deepEqual(next.checked, []);
+});
+
+test("escape goes back only when back is enabled", () => {
+  assert.deepEqual(reduce(initialState(select()), KEY.BACK).outcome, { type: "back" });
+  const blocked = reduce(initialState(select({ back: false })), KEY.BACK);
+  assert.equal(blocked.outcome, null);
+  assert.match(blocked.error, /not available/);
+});
+
+test("q quits and Ctrl-C interrupts from every screen", () => {
+  const screens = [
+    select(),
+    checkbox(),
+    { kind: "review", title: "Review", prompt: "Check.", summary: [], detail: [] },
+    { kind: "confirm", title: "Confirm", prompt: "Sure?", lines: [] },
+    { kind: "notice", title: "Notice", lines: [], back: false },
+  ];
+  for (const screen of screens) {
+    const state = initialState(screen);
+    assert.deepEqual(reduce(state, KEY.QUIT).outcome, { type: "quit" });
+    assert.deepEqual(reduce(state, KEY.INTERRUPT).outcome, { type: "interrupt" });
+  }
+});
+
+test("review toggles detail and submits continue", () => {
+  const screen = { kind: "review", title: "Review", prompt: "Check.", summary: ["summary"], detail: ["detail"] };
+  const initial = initialState(screen);
+  const detailed = reduce(initial, KEY.DETAIL);
+  assert.equal(detailed.showDetail, true);
+  assert.equal(reduce(detailed, KEY.DETAIL).showDetail, false);
+  assert.deepEqual(reduce(detailed, KEY.ENTER).outcome, { type: "submit", value: "continue" });
+});
+
+test("review, confirm, and notice scroll static lines and clamp at both ends", () => {
+  const summary = Array.from({ length: 11 }, (_, index) => `skill ${index + 1}`);
+  const review = { kind: "review", title: "Review", prompt: "Check.", summary, detail: ["one", "two"] };
+  let state = initialState(review);
+  assert.equal(reduce(state, KEY.UP).cursor, 0);
+  for (let index = 0; index < 15; index += 1) state = reduce(state, KEY.DOWN);
+  assert.equal(state.cursor, 10);
+  assert.equal(reduce(state, KEY.UP).cursor, 9);
+  assert.equal(reduce(state, KEY.DETAIL).cursor, 0);
+  for (const screen of [
+    { kind: "confirm", title: "Confirm", prompt: "Sure?", lines: summary },
+    { kind: "notice", title: "Notice", lines: summary, back: false },
+  ]) {
+    state = initialState(screen);
+    state = reduce(reduce(state, KEY.DOWN), KEY.DOWN);
+    assert.equal(state.cursor, 2);
+    assert.equal(reduce(state, KEY.UP).cursor, 1);
+  }
+});
+
+test("confirm ignores enter for submission and requires explicit y or n", () => {
+  const screen = { kind: "confirm", title: "Confirm", prompt: "Apply?", lines: ["Changes follow."] };
+  const initial = initialState(screen);
+  const enter = reduce(initial, KEY.ENTER);
+  assert.equal(enter.outcome, null);
+  assert.match(enter.error, /Press y/);
+  assert.deepEqual(reduce(enter, KEY.YES).outcome, { type: "submit", value: true });
+  assert.deepEqual(reduce(initial, KEY.NO).outcome, { type: "submit", value: false });
+});
+
+test("notice submits continue and cannot go back", () => {
+  const screen = { kind: "notice", title: "Done", lines: ["Finished."], back: false };
+  const initial = initialState(screen);
+  assert.deepEqual(reduce(initial, KEY.ENTER).outcome, { type: "submit", value: "continue" });
+  assert.match(reduce(initial, KEY.BACK).error, /not available/);
+});
+
+test("keys that do not apply and settled outcomes leave state unchanged", () => {
+  const initial = initialState(select());
+  assert.equal(reduce(initial, KEY.SPACE), initial);
+  assert.equal(reduce(initial, KEY.YES), initial);
+  assert.equal(reduce(initial, null), initial);
+  const settled = reduce(initial, KEY.QUIT);
+  assert.equal(reduce(settled, KEY.DOWN), settled);
+});

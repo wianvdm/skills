@@ -1,0 +1,111 @@
+import { KEY } from "./keys.mjs";
+
+const CHECKBOX_EMPTY_ERROR = "Select at least one option.";
+const BACK_DISABLED_ERROR = "Back is not available on this screen.";
+const CONFIRM_ERROR = "Press y to confirm or n to decline.";
+const SCROLL_SCREENS = new Set(["review", "confirm", "notice"]);
+
+function outcome(state, value) {
+  return { ...state, error: null, outcome: value };
+}
+
+function error(state, message) {
+  return { ...state, error: message };
+}
+
+function hasOptions(screen) {
+  return screen.kind === "select" || screen.kind === "checkbox";
+}
+
+function scrollLineCount(state) {
+  const { screen } = state;
+  if (screen.kind === "review") return (state.showDetail ? screen.detail : screen.summary).length;
+  return screen.lines.length;
+}
+
+function move(state, delta) {
+  const options = hasOptions(state.screen);
+  if (!options && !SCROLL_SCREENS.has(state.screen.kind)) return state;
+  const count = options ? state.screen.options.length : scrollLineCount(state);
+  const last = Math.max(0, count - 1);
+  const cursor = Math.min(last, Math.max(0, state.cursor + delta));
+  return { ...state, cursor, error: null };
+}
+
+function toggle(state) {
+  if (state.screen.kind !== "checkbox") return state;
+  const selected = state.screen.options[state.cursor];
+  if (!selected) return state;
+  const checked = new Set(state.checked);
+  if (checked.has(selected.value)) checked.delete(selected.value);
+  else checked.add(selected.value);
+  return {
+    ...state,
+    checked: state.screen.options.filter((option) => checked.has(option.value)).map((option) => option.value),
+    error: null,
+  };
+}
+
+function toggleAll(state) {
+  if (state.screen.kind !== "checkbox") return state;
+  const allChecked = state.screen.options.length > 0 && state.checked.length === state.screen.options.length;
+  const checked = allChecked ? [] : state.screen.options.map((option) => option.value);
+  return { ...state, checked, error: null };
+}
+
+function submit(state) {
+  const { screen } = state;
+  if (screen.kind === "checkbox") {
+    if (state.checked.length === 0) return error(state, CHECKBOX_EMPTY_ERROR);
+    return outcome(state, { type: "submit", value: [...state.checked] });
+  }
+  if (screen.kind === "select") {
+    const selected = screen.options[state.cursor];
+    if (!selected) return state;
+    return outcome(state, { type: "submit", value: selected.value });
+  }
+  if (screen.kind === "review" || screen.kind === "notice") {
+    return outcome(state, { type: "submit", value: "continue" });
+  }
+  if (screen.kind === "confirm") return error(state, CONFIRM_ERROR);
+  return state;
+}
+
+export function initialState(screen) {
+  const options = screen.options ?? [];
+  const initial = options.findIndex((option) => option.value === screen.initial);
+  const checked = options.filter((option) => option.checked).map((option) => option.value);
+  return {
+    screen,
+    cursor: initial < 0 ? 0 : initial,
+    checked,
+    showDetail: false,
+    error: null,
+    outcome: null,
+  };
+}
+
+export function reduce(state, key) {
+  if (state.outcome) return state;
+  if (key === KEY.INTERRUPT) return outcome(state, { type: "interrupt" });
+  if (key === KEY.QUIT) return outcome(state, { type: "quit" });
+  if (key === KEY.BACK) {
+    if (state.screen.back === false) return error(state, BACK_DISABLED_ERROR);
+    return outcome(state, { type: "back" });
+  }
+  if (key === KEY.UP) return move(state, -1);
+  if (key === KEY.DOWN) return move(state, 1);
+  if (key === KEY.SPACE) return toggle(state);
+  if (key === KEY.ALL) return toggleAll(state);
+  if (key === KEY.ENTER) return submit(state);
+  if (key === KEY.DETAIL && state.screen.kind === "review") {
+    return { ...state, showDetail: !state.showDetail, cursor: 0, error: null };
+  }
+  if (state.screen.kind === "confirm" && key === KEY.YES) {
+    return outcome(state, { type: "submit", value: true });
+  }
+  if (state.screen.kind === "confirm" && key === KEY.NO) {
+    return outcome(state, { type: "submit", value: false });
+  }
+  return state;
+}

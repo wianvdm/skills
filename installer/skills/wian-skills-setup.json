@@ -1,0 +1,23 @@
+{
+  "schema": 2,
+  "protected": [
+    "presets/**"
+  ],
+  "keep": [],
+  "requires": [
+    {
+      "kind": "node",
+      "min": "22.0.0"
+    },
+    {
+      "kind": "command",
+      "name": "git",
+      "hint": "Install Git and ensure git is on PATH"
+    }
+  ],
+  "companions": [],
+  "replaces": [],
+  "externalState": [],
+  "busy": [],
+  "steps": []
+}

@@ -281,7 +281,7 @@ test("MUST 7 apply confirm names command, target, plan rows, and explicit keys",
   assert.match(frame, /n\s+Cancel, change nothing/);
   assert.match(frame, /esc\s+Back to the plan/);
   assert.match(frame, /! Press y to apply or n to cancel\./);
-  assert.match(frame, /y apply · n cancel · esc back · q quit/);
+  assert.match(frame, /y apply · n cancel · esc back · \? help · q quit/);
   assert.doesNotMatch(frame, /Enter alone does not confirm/);
   await press(stdin, "n");
   assert.equal(await confirmed, false);
@@ -436,7 +436,7 @@ test("MUST 5 Versions waits for review and exposes its flow footer", async (t) =
   await press(stdin, "\r");
   assert.equal(await reviewed, "continue");
   assert.match(text(), /Update · step 1 of 3 · Versions/);
-  assert.match(text(), /enter review the update plan · esc back · q quit/);
+  assert.match(text(), /enter review the update plan · esc back · \? help · q quit/);
 });
 
 test("update and restore decision headers omit duplicate step numbers", async (t) => {
@@ -693,7 +693,7 @@ test("item 10 reviewStatus offers the menu, scrolls, and keeps the table for the
   const { stdin, prompter, text } = fixture(t);
   const back = prompter.reviewStatus(STATUS);
   await delay(SETTLE_MS);
-  assert.match(text(), /up\/down scroll · enter back to menu · q quit/);
+  assert.match(text(), /up\/down scroll · enter back to menu · \? help · q quit/);
   await press(stdin, "\r");
   assert.equal(await back, "continue");
   assert.ok(prompter.summary().some((line) => line.includes("Snapshot disk use: 0 bytes")));
@@ -710,7 +710,7 @@ test("item 10 showError names the reason and returns the choice", async (t) => {
   await delay(SETTLE_MS);
   assert.match(text(), /Configure · Cannot continue/);
   assert.match(text(), /! configure requires an installed skill\./);
-  assert.match(text(), /enter back to menu · q quit/);
+  assert.match(text(), /enter back to menu · \? help · q quit/);
   await press(stdin, "\r");
   assert.equal(await back, "continue");
 
@@ -733,12 +733,12 @@ test("item 10 a Check ending offers the menu only when asked", async (t) => {
   const { stdin, prompter, text } = fixture(t);
   const close = prompter.showVersions(["alpha  v1  v2"]);
   await delay(SETTLE_MS);
-  assert.match(text(), /enter close · q quit/);
+  assert.match(text(), /enter close · \? help · q quit/);
   await press(stdin, "\r");
   assert.equal(await close, "continue");
   const menu = prompter.showVersions(["alpha  v1  v2"], { backToMenu: true });
   await delay(SETTLE_MS);
-  assert.match(text().split("\x1b[H\x1b[2J").at(-1), /enter back to menu · q quit/);
+  assert.match(text().split("\x1b[H\x1b[2J").at(-1), /enter back to menu · \? help · q quit/);
   await press(stdin, "q");
   assert.equal(await menu, "quit");
 });
@@ -911,4 +911,13 @@ test("item 16 ? opens help over the skill picker and esc returns with the select
   assert.match(lastFrame(text), /\[x\] alpha/);
   await press(stdin, "\r");
   assert.deepEqual(await selected, { all: false, names: ["alpha"] });
+});
+
+test("decision footer offers help at 60 columns without dropping esc or q", async (t) => {
+  const { stdin, prompter, text } = fixture(t);
+  prompter.setContext({ command: "update" });
+  const answer = prompter.choose("Choose.", ["alpha", "beta"], { initial: "alpha", title: "Decisions", repeatCount: 2 });
+  assert.match(text(), /esc back · \? help · q quit/);
+  await press(stdin, "\r");
+  await answer;
 });

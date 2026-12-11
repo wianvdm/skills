@@ -13,7 +13,8 @@ const HELP_SCREEN = Object.freeze({
   lines: [
     { text: "Keys", tone: "heading" },
     "  up/down   move",
-    "  space     select or clear the focused row",
+    "  space     select or clear the focused row, or apply to remaining",
+    "  pgup/pgdn scroll the details",
     "  a         select all or none",
     "  enter     continue",
     "  esc       go back",

@@ -244,7 +244,7 @@ test("item 16 help scrolls with the arrows and Ctrl-C still interrupts", () => {
 
 test("item 16 help lists the keys and five glossary terms", () => {
   const text = reduce(initialState(select()), KEY.HELP).screen.lines.map((line) => line.text ?? line).join("\n");
-  for (const key of ["up/down", "space", "enter", "esc", "q"]) assert.ok(text.includes(key), key);
+  for (const key of ["up/down", "space", "pgup/pgdn", "apply to remaining", "enter", "esc", "q"]) assert.ok(text.includes(key), key);
   for (const term of ["on disk, not tracked", "take over", "saved copy", "update skipped", "yours, never overwritten"]) {
     assert.ok(text.includes(term), term);
   }

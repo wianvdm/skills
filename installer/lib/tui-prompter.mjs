@@ -3,12 +3,12 @@ import { sandboxSetupLines } from "./sandbox.mjs";
 import { currentShellCommands, wrapCommand } from "./shell-command.mjs";
 import { createPalette, MIN_COLUMNS, MIN_ROWS } from "./tui/color.mjs";
 import { decodeChunk, KEY } from "./tui/keys.mjs";
-import { noticeLineCount, payloadScrollMetrics, renderTable } from "./tui/render.mjs";
+import { HELP_HINT, noticeLineCount, payloadScrollMetrics, renderTable } from "./tui/render.mjs";
 import { createTerminal } from "./tui/terminal.mjs";
 
 export const BACK = Symbol("back");
 export const QUIT = "quit";
-const MENU_FOOTER = "enter back to menu · q quit";
+const MENU_FOOTER = `enter back to menu${HELP_HINT} · q quit`;
 export const COMMAND_OPTIONS = [
   { value: "status", label: "Status", description: "See what is installed (changes nothing)" },
   { value: "check", label: "Check", description: "Look for newer versions (changes nothing)" },
@@ -458,7 +458,7 @@ export function createTuiPrompter({ stdin, stdout, env, signal, onInterrupt }) {
       initialRepeat: settings.initialRepeat,
       showAllDetails: Boolean(settings.title),
       footer: settings.title
-        ? `up/down move · enter choose${settings.repeatCount ? " · space toggle" : ""} · esc back · q quit`
+        ? `up/down move · enter choose${settings.repeatCount ? " · space toggle" : ""} · esc back${HELP_HINT} · q quit`
         : undefined,
     }, settings.stepName ?? "Decide");
   }
@@ -495,7 +495,7 @@ export function createTuiPrompter({ stdin, stdout, env, signal, onInterrupt }) {
       lines,
       apply,
       back,
-      footer: apply ? "y apply · n cancel · esc back · q quit" : undefined,
+      footer: apply ? `y apply · n cancel · esc back${HELP_HINT} · q quit` : undefined,
     }, null, apply ? flowHeader("Confirm") : activityHeader("Confirm"));
   }
 
@@ -516,7 +516,7 @@ export function createTuiPrompter({ stdin, stdout, env, signal, onInterrupt }) {
       options: options.map(selectOption),
       showAllDetails: true,
       scrollPayload: true,
-      footer: "up/down move · enter choose · pgup/pgdn scroll · q quit",
+      footer: `up/down move · enter choose · pgup/pgdn scroll${HELP_HINT} · q quit`,
       back: false,
     };
     const payloadMaxStart = (deferredLines) => payloadScrollMetrics({
@@ -543,8 +543,8 @@ export function createTuiPrompter({ stdin, stdout, env, signal, onInterrupt }) {
   }
 
   function versionsFooter({ review, backToMenu }) {
-    if (review) return "enter review the update plan · esc back · q quit";
-    return backToMenu ? MENU_FOOTER : "enter close · q quit";
+    if (review) return `enter review the update plan · esc back${HELP_HINT} · q quit`;
+    return backToMenu ? MENU_FOOTER : `enter close${HELP_HINT} · q quit`;
   }
 
   function showVersions(lines, { review = false, backToMenu = false } = {}) {

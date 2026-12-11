@@ -701,7 +701,7 @@ test("MUST 5 Update retains versions on the comparison, plan, detail, and result
   write(box.target, "alpha/a.txt", "mine");
   replaceSource(box, { alpha: { version: "v1.1.0", files: { "a.txt": "new" } } });
   const result = await drive(run, ["update", "--source", box.repo], [
-    { text: "enter review the update plan · esc back · q quit", key: ENTER },
+    { text: "enter review the update plan · esc back · ? help · q quit", key: ENTER },
     { text: "Decision 1 of 1 · alpha", key: "\x1b[A" },
     { text: "Save my copy, then update", key: ENTER },
     { text: "Plan review", key: "d" },
@@ -718,7 +718,7 @@ test("MUST 5 Update retains versions on the comparison, plan, detail, and result
   });
   assert.match(planFrame, /Skill[\s\S]*Installed[\s\S]*New[\s\S]*alpha[\s\S]*v1\.0\.0[\s\S]*v1\.1\.0[\s\S]*alpha[\s\S]*v1\.0\.0 -> v1\.1\.0[\s\S]*copy saved/);
   assert.match(result.output, /Update · Done[\s\S]*ok\s+alpha\s+applied · v1\.0\.0 -> v1\.1\.0/);
-  assert.match(result.output, /enter review the update plan · esc back · q quit/);
+  assert.match(result.output, /enter review the update plan · esc back · \? help · q quit/);
   assertRestored(result);
 });
 
@@ -727,11 +727,11 @@ test("MUST 5 Check reviews versions and an unchanged Update has a clear ending",
   assert.equal((await run(["install", "--all", "--apply"])).exit, 0);
   replaceSource(box, { alpha: { version: "v1.1.0", files: { "a.txt": "new" } } });
   const checked = await drive(run, ["check", "--source", box.repo], [
-    { text: "enter close · q quit", key: ENTER },
+    { text: "enter close · ? help · q quit", key: ENTER },
   ]);
   assert.equal(checked.exit, 1, checked.stderr);
   assert.match(checked.output, /alpha\s+v1\.0\.0\s+v1\.1\.0/);
-  assert.match(checked.output, /enter close · q quit/);
+  assert.match(checked.output, /enter close · \? help · q quit/);
   assert.doesNotMatch(checked.output, /enter back to menu/);
   assertRestored(checked);
 
@@ -748,7 +748,7 @@ test("the command menu is first and Status alone renders and summarizes the tabl
   const { box, run } = await fixture(t);
   const result = await drive(run, [], [
     { text: "Choose a command.", key: ENTER },
-    { text: "enter back to menu · q quit", key: "q" },
+    { text: "enter back to menu · ? help · q quit", key: "q" },
   ], { env: { ...box.env, NO_COLOR: "1" } });
   assert.equal(result.exit, 0, result.stderr);
   const menuIndex = result.output.indexOf("Choose a command.");
@@ -767,7 +767,7 @@ test("item 10 Status returns to the menu on enter and q there exits with the Sta
   const { run } = await fixture(t);
   const result = await drive(run, [], [
     { text: "Choose a command.", key: ENTER },
-    { text: "enter back to menu · q quit", key: ENTER },
+    { text: "enter back to menu · ? help · q quit", key: ENTER },
     { text: "Choose a command.", key: "q" },
   ]);
   assert.equal(result.exit, 0, result.stderr);
@@ -790,7 +790,7 @@ test("item 10 Check returns to the menu and the exit code is the last command's"
   const quitAfterCheck = await drive(run, ["--source", box.repo], [
     { text: "Choose a command.", key: DOWN },
     { text: "Choose a command.", key: ENTER },
-    { text: "enter back to menu · q quit", key: ENTER },
+    { text: "enter back to menu · ? help · q quit", key: ENTER },
     { text: "Choose a command.", key: "q" },
   ]);
   assert.equal(quitAfterCheck.exit, 1, quitAfterCheck.stderr);
@@ -800,9 +800,9 @@ test("item 10 Check returns to the menu and the exit code is the last command's"
   const statusAfterCheck = await drive(run, ["--source", box.repo], [
     { text: "Choose a command.", key: DOWN },
     { text: "Choose a command.", key: ENTER },
-    { text: "enter back to menu · q quit", key: ENTER },
+    { text: "enter back to menu · ? help · q quit", key: ENTER },
     { text: "Choose a command.", key: ENTER },
-    { text: "enter back to menu · q quit", key: "q" },
+    { text: "enter back to menu · ? help · q quit", key: "q" },
   ]);
   assert.equal(statusAfterCheck.exit, 0, statusAfterCheck.stderr);
   assert.match(stripAnsi(statusAfterCheck.output), /Exit: 0\n$/);
@@ -818,7 +818,7 @@ test("R3 an unchanged Update chosen from the menu ends the run", async (t) => {
     { text: "Everything is up to date.", key: ENTER },
   ]);
   assert.equal(result.exit, 0, result.stderr);
-  assert.match(result.output, /enter close · q quit/);
+  assert.match(result.output, /enter close · \? help · q quit/);
   assert.equal(result.output.match(/Choose a command\./g)?.length, 3);
   assertRestored(result);
 });
@@ -841,7 +841,7 @@ test("item 10 a recoverable error offers the menu and the exit code is the last 
     { text: "Choose a command.", key: ENTER },
     { text: "Cannot continue", effect: () => fs.rmSync(path.join(box.target, ".skills-install.json")), key: ENTER },
     { text: "Choose a command.", key: ENTER },
-    { text: "enter back to menu · q quit", key: "q" },
+    { text: "enter back to menu · ? help · q quit", key: "q" },
   ]);
   assert.equal(failedThenStatus.exit, 0, failedThenStatus.stderr);
   assert.match(failedThenStatus.output, /Status · Cannot continue/);
@@ -850,14 +850,14 @@ test("item 10 a recoverable error offers the menu and the exit code is the last 
   write(box.target, ".skills-install.json", "{broken");
   const quitAtError = await drive(run, [], [
     { text: "Choose a command.", key: ENTER },
-    { text: "enter back to menu · q quit", key: "q" },
+    { text: "enter back to menu · ? help · q quit", key: "q" },
   ]);
   assert.equal(quitAtError.exit, 3, quitAtError.stderr);
   assert.match(stripAnsi(quitAtError.output), /! Expected property name[\s\S]*Exit: 3\n$/);
 
   const quitAtMenu = await drive(run, [], [
     { text: "Choose a command.", key: ENTER },
-    { text: "enter back to menu · q quit", key: ENTER },
+    { text: "enter back to menu · ? help · q quit", key: ENTER },
     { text: "Choose a command.", key: "q" },
   ]);
   assert.equal(quitAtMenu.exit, 3, quitAtMenu.stderr);

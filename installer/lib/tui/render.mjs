@@ -10,7 +10,7 @@ const CHECKBOX_PREFIX_WIDTH = 6;
 const SELECT_PREFIX_WIDTH = 2;
 const FOOTER_SEPARATOR = " · ";
 const FOOTER_KEEP_VERBS = new Set(["esc", "?", "q"]);
-const HELP_HINT = " · ? help";
+export const HELP_HINT = " · ? help";
 const CHECKBOX_MARK = { start: 2, end: 5, tone: "ok" };
 
 function characterWidth(character) {
@@ -138,9 +138,8 @@ function fitFooter(text, columns) {
   for (let index = 0; index < items.length && visibleWidth(items.join(FOOTER_SEPARATOR)) > columns; index += 1) {
     if (!FOOTER_KEEP_VERBS.has(footerKey(items[index]))) items[index] = footerKey(items[index]);
   }
-  const kept = items;
-  while (visibleWidth(kept.join(FOOTER_SEPARATOR)) > columns && kept.length > 2) kept.shift();
-  return kept.join(FOOTER_SEPARATOR);
+  while (visibleWidth(items.join(FOOTER_SEPARATOR)) > columns && items.length > 2) items.shift();
+  return items.join(FOOTER_SEPARATOR);
 }
 
 function footerLine(state, scrollHint, columns) {

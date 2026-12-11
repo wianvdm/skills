@@ -160,7 +160,7 @@ Version = sha256 over sorted relative paths and contents of `scripts/**/*.mjs`, 
 
 ## Budget state
 
-`$ORCHESTRATE_STATE_DIR`, else `~/.orchestrate-state/v2`. Every file is JSON with `"schema": 1`, written to `<file>.<pid>.tmp` then renamed (`renameWithRetry`). A higher `schema` is an error naming the file; missing or malformed files are ignored with a warning naming the file. File names are `encodeURIComponent(key.toLowerCase())` + `.json`. Entries whose `expires_at`/`until` is at or before now are ignored on read, not deleted.
+`$ORCHESTRATE_STATE_DIR`, else `~/.orchestrate-state`. Every file is JSON with `"schema": 1`, written to `<file>.<pid>.tmp` then renamed (`renameWithRetry`). A higher `schema` is an error naming the file; missing or malformed files are ignored with a warning naming the file. File names are `encodeURIComponent(key.toLowerCase())` + `.json`. Entries whose `expires_at`/`until` is at or before now are ignored on read, not deleted.
 
 - `overrides/<pool or pool:model>.json`: `{schema, target, level, set_at, expires_at, duration: "for"|"reset"|"cleared"|"until", reason}`
 - `trips/<pool or pool:model>.json`: `{schema, level:"off", at, until, kind:"quota"|"rate_limit", strikes, reason}`
@@ -174,11 +174,11 @@ Session writes: every read-modify-write creates `sessions/<id>.lock` with `wx`, 
 
 ### Session-start cleanup
 
-Before creating a session, `session start` deletes expired overrides, quota trips and approvals; expired rate_limit trips only after both `until` and `at` + 2 h have passed; expired lease files and `.reclaim` tombstones; `*.tmp` files older than 1 h; and session files whose `updated_at` is more than `SESSION_IDLE_DAYS` (3) days old when they hold no live lease. Expired slots use the same reclaim marker and take-aside path as claims, so a reclaimed slot's new live lease survives. Lease and `.reclaim` deletes ignore ENOENT and busy codes; other deletes ignore ENOENT only. Every other failure warns, naming the exact file.
+Before creating a session, `session start` deletes expired overrides, quota trips and approvals; expired rate_limit trips only after both `until` and `at` + 2 h have passed; expired lease files and `.reclaim` tombstones; state-folder `*.tmp` files older than 1 h; and session files whose `updated_at` is more than `SESSION_IDLE_DAYS` (3) days old when they hold no live lease. Expired slots use the same reclaim marker and take-aside path as claims, so a reclaimed slot's new live lease survives. Lease and `.reclaim` deletes ignore ENOENT and busy codes; other deletes ignore ENOENT only. Every other failure warns, naming the exact file.
 
 ## Usage history
 
-History lives in `$ORCHESTRATE_HISTORY_DIR`, else in `history` beside the state dir (`~/.orchestrate-state/history` next to the default `v2`, so a run with only `ORCHESTRATE_STATE_DIR` set never touches the real history dir), outside state cleanup. Monthly UTC JSON Lines files `leases-YYYY-MM.jsonl`, `samples-YYYY-MM.jsonl` and `runs-YYYY-MM.jsonl` contain one object per line with `v: 1` and ISO `at`. Appends are best-effort: failures warn without changing a budget command's outcome or exit code. Reads skip blank, torn, and interleaved invalid lines. Session start and each sampler run delete only these three stream types when their month is more than `HISTORY_RETENTION_MONTHS` (3) whole months before the current UTC month.
+History lives in `$ORCHESTRATE_HISTORY_DIR`, else in `<state dir>/history` (`~/.orchestrate-state/history` by default). State cleanup never walks history. Monthly UTC JSON Lines files `leases-YYYY-MM.jsonl`, `samples-YYYY-MM.jsonl` and `runs-YYYY-MM.jsonl` contain one object per line with `v: 1` and ISO `at`. Appends are best-effort: failures warn without changing a budget command's outcome or exit code. Reads skip blank, torn, and interleaved invalid lines. Session start and each sampler run delete only these three stream types when their month is more than `HISTORY_RETENTION_MONTHS` (3) whole months before the current UTC month.
 
 Lease records:
 

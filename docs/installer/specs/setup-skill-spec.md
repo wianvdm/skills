@@ -21,7 +21,7 @@ User decisions, verbatim:
 Move into manifests:
 - companions (plan.mjs:954 "loop/overseer suggest orchestrate") -> `companions` field already in schema.
 - remove-notice about external state (cli.mjs:603) -> manifest `externalState: [{ env, default, note }]`.
-- busy-probe roots (`orchestrate-state` + `v2` in probes.mjs, sandbox.mjs, setup-schema.mjs) -> manifest-declared roots `{ env: "ORCHESTRATE_STATE_DIR", default: "~/.orchestrate-state/v2" }`; sandbox creates isolated dirs for every declared root generically.
+- busy-probe roots -> manifest-declared roots `{ env: "ORCHESTRATE_STATE_DIR", default: "~/.orchestrate-state" }`; sandbox creates isolated dirs for every declared root generically.
 - repo-check hardcoded orchestrate setup path -> gone (scan installer/**).
 Repo check rule: no skill name from `skills/*` may appear in `installer/lib/**` or `installer/install.mjs` (tests and `installer/skills/*.json` exempt).
 

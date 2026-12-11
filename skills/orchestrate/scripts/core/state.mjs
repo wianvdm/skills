@@ -13,7 +13,7 @@ export const MINUTE_MS = 60_000;
 export const HOUR_MS = 60 * MINUTE_MS;
 export const DAY_MS = 24 * HOUR_MS;
 export const SCHEMA_VERSION = 1;
-const STATE_SUBDIR = "v2";
+export const STATE_FOLDERS = ["overrides", "trips", "approvals", "leases", "sessions", "heartbeats"];
 const STATE_FILE_SUFFIX = ".json";
 const RENAME_ATTEMPTS = 50;
 const RENAME_BACKOFF_MS = 1;
@@ -49,11 +49,11 @@ export function toIso(ms) {
 }
 
 export function createContext(options = {}) {
-  const stateDir = options.stateDir ?? process.env.ORCHESTRATE_STATE_DIR ?? join(homedir(), ".orchestrate-state", STATE_SUBDIR);
+  const stateDir = options.stateDir ?? process.env.ORCHESTRATE_STATE_DIR ?? join(homedir(), ".orchestrate-state");
   return {
     now: options.now ? parseTime(options.now, "--now") : Date.now(),
     stateDir,
-    historyDir: options.historyDir ?? process.env.ORCHESTRATE_HISTORY_DIR ?? join(dirname(stateDir), "history"),
+    historyDir: options.historyDir ?? process.env.ORCHESTRATE_HISTORY_DIR ?? join(stateDir, "history"),
     adapterDir: options.adapterDir ?? join(SKILL_DIR, "adapters"),
     adapterTimeoutMs: options.adapterTimeoutMs,
     warnings: [],
@@ -68,7 +68,6 @@ export function warn(context, message) {
 
 export function registryOf(context) {
   context.registry ??= loadRegistry();
-  for (const warning of context.registry.warnings ?? []) warn(context, warning);
   return context.registry;
 }
 

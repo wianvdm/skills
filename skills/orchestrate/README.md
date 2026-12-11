@@ -235,10 +235,10 @@ Session results: start returns `{session, header, args, preset, preset_source, m
 | `<skill dir>/references/models.md` | Optional user-local model observations, read only when present and needed. |
 | `ORCHESTRATE_PRESETS_DIR` | Environment override for `presets/`; an explicitly configured missing directory is an error naming this variable. |
 | `ORCHESTRATE_REGISTRY` | Environment override for `pools.md`; an explicitly configured missing file is an error naming this variable. |
-| `~/.orchestrate-state/v2` | Machine-wide v2 state (`overrides/`, `trips/`, `approvals/`, `leases/<pool>/`, `sessions/`, `heartbeats/`). |
-| `ORCHESTRATE_STATE_DIR` | Environment override for the v2 state directory. |
-| `~/.orchestrate-state/history` | Default location (with the default state dir): monthly `samples-YYYY-MM.jsonl`, `leases-YYYY-MM.jsonl` and `runs-YYYY-MM.jsonl` streams plus `sampler-state.json` and `estimates.json`; kept outside the v2 state dir. |
-| `ORCHESTRATE_HISTORY_DIR` | Environment override for the usage history directory; otherwise `history` beside the state dir. |
+| `~/.orchestrate-state` | Machine-wide state (`overrides/`, `trips/`, `approvals/`, `leases/<pool>/`, `sessions/`, `heartbeats/`). |
+| `ORCHESTRATE_STATE_DIR` | Environment override for the state directory. |
+| `~/.orchestrate-state/history` | Default location with the default state dir: monthly `samples-YYYY-MM.jsonl`, `leases-YYYY-MM.jsonl` and `runs-YYYY-MM.jsonl` streams plus `sampler-state.json` and `estimates.json`. |
+| `ORCHESTRATE_HISTORY_DIR` | Environment override for the usage history directory; otherwise `<state dir>/history`. |
 | `ORCHESTRATE_T3_CACHE_DIR` | Environment override for T3 usage cache files read by `adapters/t3.mjs` (default `~/.t3/caches`). |
 | `ORCHESTRATE_T3_STATE_DB` | Environment override for the read-only T3 thread-usage database (default `~/.t3/userdata/statev2.sqlite`). |
 

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { takeReclaimableAside, withReclaimLock } from "./leases.mjs";
 import { cleanupHistory } from "./history.mjs";
 import { HEARTBEAT_STALE_FACTOR, classifyHeartbeat, heartbeatFolderPath, heartbeatIntervalMs, readHeartbeat } from "./heartbeat.mjs";
-import { BUSY_CODES, DAY_MS, HOUR_MS, SCHEMA_VERSION, decodeStateFileKey, isObject, isValidDate, removeStateFile, stateFilePath, warn } from "./state.mjs";
+import { BUSY_CODES, DAY_MS, HOUR_MS, SCHEMA_VERSION, STATE_FOLDERS, decodeStateFileKey, isObject, isValidDate, removeStateFile, stateFilePath, warn } from "./state.mjs";
 
 export const SESSION_IDLE_DAYS = 3;
 const TEMP_FILE_SUFFIX = ".tmp";
@@ -97,7 +97,7 @@ function deleteExpiredLeases(context) {
   return liveSessions;
 }
 
-function deleteOldTemporaryFiles(context, directory = context.stateDir) {
+function deleteOldTemporaryFiles(context, directory) {
   for (const entry of entries(directory)) {
     const path = join(directory, entry.name);
     if (entry.isDirectory()) {
@@ -176,7 +176,7 @@ export function cleanupState(context) {
   deleteExpiredTrips(context);
   deleteExpiredEntries(context, "approvals", "until");
   const liveSessions = deleteExpiredLeases(context);
-  deleteOldTemporaryFiles(context);
+  for (const folder of STATE_FOLDERS) deleteOldTemporaryFiles(context, join(context.stateDir, folder));
   deleteIdleSessions(context, liveSessions);
   deleteOrphanHeartbeats(context);
   cleanupHistory(context);

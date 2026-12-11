@@ -51,7 +51,7 @@ Done and verified; everything was uncommitted until this PR.
 2. Re-capture the smoke-test gallery and have the user review it.
 3. Merge this PR; verify `check` and `update` live against GitHub main.
 4. README plus install, usage and preset guides.
-5. Orchestrate leftovers: remove `RETIRED_SETTINGS`, rename `~/.orchestrate-state/v2` to `~/.orchestrate-state`, make the `createSession` snapshot required.
+5. Orchestrate leftovers: done. Retired settings are unknown keys, `createSession` requires a snapshot, state lives at `~/.orchestrate-state` with history at `~/.orchestrate-state/history`.
 6. Deferred: batched remote blob fetch (performance only).
 
 Known limits: a paste arriving more than 40 ms after a prompt could answer it in the numbered fallback. The Claude Code headless order path, Node 22 and POSIX were not run locally.

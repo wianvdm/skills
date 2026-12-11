@@ -163,7 +163,7 @@ test("notices require applied changes and external state is named only for its o
       setup: {
         schema: 2,
         externalState: [{
-          id: "state", env: "ORCHESTRATE_STATE_DIR", default: "~/.orchestrate-state/v2", note: "Session state",
+          id: "state", env: "ORCHESTRATE_STATE_DIR", default: "~/.orchestrate-state", note: "Session state",
         }],
       },
     },

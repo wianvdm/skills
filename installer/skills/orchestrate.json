@@ -6,7 +6,7 @@
   "companions": [],
   "replaces": [],
   "externalState": [
-    { "id": "state", "env": "ORCHESTRATE_STATE_DIR", "default": "~/.orchestrate-state/v2", "note": "Session and pool state" }
+    { "id": "state", "env": "ORCHESTRATE_STATE_DIR", "default": "~/.orchestrate-state", "note": "Session and pool state, usage history" }
   ],
   "busy": [
     {

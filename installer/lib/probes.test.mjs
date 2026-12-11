@@ -73,9 +73,9 @@ test("orchestrate busy: the window is exactly 4 heartbeats of 30 s", () => {
   });
 });
 
-test("orchestrate busy: without ORCHESTRATE_STATE_DIR it reads <home>/.orchestrate-state/v2", () => {
+test("orchestrate busy: without ORCHESTRATE_STATE_DIR it reads <home>/.orchestrate-state", () => {
   withSandbox((sandbox) => {
-    writeJson(join(sandbox.home, ".orchestrate-state", "v2", "heartbeats", "s", "i.json"), heartbeat());
+    writeJson(join(sandbox.home, ".orchestrate-state", "heartbeats", "s", "i.json"), heartbeat());
     const env = { ...sandbox.env };
     delete env.ORCHESTRATE_STATE_DIR;
     const result = runBusyProbes({ setup: loadSetup("orchestrate"), cwd: sandbox.root, env, now: NOW });

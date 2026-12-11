@@ -119,7 +119,7 @@ test("adoption is silent for equal files and snapshot-based for differing files"
 test("downgrade needs a flag and busy probes run before the plan", async (t) => {
   const busySetup = {
     schema: 2,
-    externalState: [{ id: "state", env: "ORCHESTRATE_STATE_DIR", default: "~/.orchestrate-state/v2", note: "Session state" }],
+    externalState: [{ id: "state", env: "ORCHESTRATE_STATE_DIR", default: "~/.orchestrate-state", note: "Session state" }],
     busy: [{ id: "live", kind: "json-glob", root: "state", glob: "heartbeats/*/*.json", match: { field: "ended", equals: [false] }, message: "live session" }],
   };
   const { box, run } = await fixture(t, {

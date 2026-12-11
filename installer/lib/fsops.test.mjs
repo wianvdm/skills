@@ -280,6 +280,6 @@ test("linked skill copies stay verbatim and link removal and rename stay inside 
 test("test-support rejects paths under the real user configuration and state", () => {
   const home = os.userInfo().homedir;
   assert.throws(() => assertSafePath(path.join(home, ".claude", "skills", "x")), /unsafe test path/);
-  assert.throws(() => assertSafePath(path.join(home, ".orchestrate-state", "v2")), /unsafe test path/);
+  assert.throws(() => assertSafePath(path.join(home, ".orchestrate-state")), /unsafe test path/);
   assert.throws(() => assertSafePath(path.join(home, ".claude.json")), /unsafe test path/);
 });

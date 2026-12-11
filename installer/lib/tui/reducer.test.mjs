@@ -147,21 +147,32 @@ test("item 20 repeat row toggles without submitting and answers retain the toggl
   assert.deepEqual(reduce(state, KEY.ENTER).outcome, { type: "submit", value: "b", repeat: true });
 });
 
-test("MUST 4 page keys scroll setup payload while arrows keep option focus", () => {
-  const screen = select({
-    scrollPayload: true,
-    payloadPageSize: 4,
-    lines: Array.from({ length: 20 }, (_, index) => `line ${index}`),
-  });
+test("MUST 4 page keys step the payload one page and arrows keep option focus", () => {
+  const screen = select({ scrollPayload: true, payloadMaxStart: () => 2 });
   let state = initialState(screen);
   state = reduce(state, KEY.PAGE_DOWN);
-  assert.equal(state.payloadCursor, 3);
+  assert.equal(state.payloadCursor, 1);
   assert.equal(state.cursor, 0);
+  state = reduce(reduce(reduce(state, KEY.PAGE_DOWN), KEY.PAGE_DOWN), KEY.PAGE_DOWN);
+  assert.equal(state.payloadCursor, 2);
   state = reduce(state, KEY.PAGE_UP);
+  assert.equal(state.payloadCursor, 1);
+  state = reduce(reduce(state, KEY.PAGE_UP), KEY.PAGE_UP);
   assert.equal(state.payloadCursor, 0);
   state = reduce(state, KEY.DOWN);
   assert.equal(state.cursor, 1);
   assert.equal(state.payloadCursor, 0);
+});
+
+test("R4 page keys clamp to the live page count after the terminal shrinks", () => {
+  let maxStart = 5;
+  const screen = select({ scrollPayload: true, payloadMaxStart: () => maxStart });
+  let state = initialState(screen);
+  for (let index = 0; index < 5; index += 1) state = reduce(state, KEY.PAGE_DOWN);
+  assert.equal(state.payloadCursor, 5);
+  maxStart = 2;
+  assert.equal(reduce(state, KEY.PAGE_UP).payloadCursor, 1);
+  assert.equal(reduce(state, KEY.PAGE_DOWN).payloadCursor, 2);
 });
 
 test("notice submits continue and cannot go back", () => {

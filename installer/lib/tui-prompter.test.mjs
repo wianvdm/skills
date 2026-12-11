@@ -579,7 +579,7 @@ test("P6 Done screen wraps Next items at 60 columns and the exit summary stays u
     exit: 0,
   });
   const frame = text().split("\x1b[H\x1b[2J").at(-1);
-  assert.match(frame, /Optional: council has a preset example\. Choose\n\s+Configure to copy it\./);
+  assert.match(frame, /Optional: council has a preset example\. Choose\n {5}Configure to copy it\./);
   assert.doesNotMatch(frame, /\.\.\./);
   for (const line of frame.split("\n")) assert.ok(line.length <= 60, line);
   assert.ok(prompter.summary().some((line) => (line.text ?? line).includes("Choose Configure to copy it.")));

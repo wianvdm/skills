@@ -447,17 +447,13 @@ export function createTuiPrompter({ stdin, stdout, env, signal, onInterrupt }) {
       footer: "up/down move · enter choose · pgup/pgdn scroll · q quit",
       back: false,
     };
-    const paging = payloadScrollMetrics({
+    const payloadMaxStart = () => payloadScrollMetrics({
       screen,
       header,
       columns: stdout.columns ?? MIN_COLUMNS,
       rows: stdout.rows ?? MIN_ROWS,
-    });
-    return request({
-      ...screen,
-      payloadPageSize: paging.pageSize,
-      payloadMaxStart: paging.maxStart,
-    }, null, header);
+    }).maxStart;
+    return request({ ...screen, payloadMaxStart }, null, header);
   }
 
   function progress(event) {

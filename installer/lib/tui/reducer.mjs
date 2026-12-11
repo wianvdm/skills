@@ -4,8 +4,6 @@ const CHECKBOX_EMPTY_ERROR = "! Press space to select a skill first.";
 const BACK_DISABLED_ERROR = "Back is not available on this screen.";
 const CONFIRM_ERROR = "Press y to confirm or n to decline.";
 const APPLY_CONFIRM_ERROR = "! Press y to apply or n to cancel.";
-const DEFAULT_PAYLOAD_PAGE_SIZE = 10;
-const PAGE_OVERLAP = 1;
 const SCROLL_SCREENS = new Set(["review", "confirm", "notice"]);
 
 function outcome(state, value) {
@@ -48,12 +46,9 @@ function toggleRepeat(state) {
 
 function scrollPayload(state, direction) {
   if (!state.screen.scrollPayload) return state;
-  const visibleLines = state.screen.payloadPageSize ?? DEFAULT_PAYLOAD_PAGE_SIZE;
-  const pageSize = Math.max(1, visibleLines - PAGE_OVERLAP);
-  const lineCount = state.screen.lines?.length ?? 0;
-  const maxStart = state.screen.payloadMaxStart ?? Math.max(0, lineCount - pageSize);
-  const next = state.payloadCursor + direction * pageSize;
-  const payloadCursor = Math.min(maxStart, Math.max(0, next));
+  const maxStart = state.screen.payloadMaxStart();
+  const current = Math.min(maxStart, state.payloadCursor);
+  const payloadCursor = Math.min(maxStart, Math.max(0, current + direction));
   return { ...state, payloadCursor, error: null };
 }
 

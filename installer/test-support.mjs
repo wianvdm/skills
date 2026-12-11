@@ -44,6 +44,7 @@ export function makeSandbox(prefix = "skills-installer-") {
     ORCHESTRATE_STATE_DIR: orchestrateState,
     TERM: TEST_TERMINAL,
   };
+  delete env.NO_COLOR;
   return {
     root,
     home,

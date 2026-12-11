@@ -352,6 +352,32 @@ test("P6 wrap-marked output lines wrap at the terminal width and keep their inde
   assert.equal(lines.map((line) => line.trim()).join(" "), NEXT_ITEM.trim());
 });
 
+test("R6 wrapped numbered items hang under the text after the number", () => {
+  const lines = renderOutput({
+    header,
+    lines: [{ text: NEXT_ITEM, tone: null, wrap: true }],
+    columns: 40,
+    rows: 24,
+    palette,
+  }).slice(2);
+  assert.ok(lines.length > 1, lines.join("|"));
+  assert.ok(lines[0].startsWith("  2. Optional:"), lines[0]);
+  for (const line of lines.slice(1)) assert.match(line, /^ {5}\S/);
+});
+
+test("R5 a wrapped result row keeps the double-space gaps between its columns", () => {
+  const row = "ok  council  applied · v1.0.0 -> v1.1.0 · restart Claude Code to load it";
+  const lines = renderOutput({
+    header,
+    lines: [{ text: row, tone: null, wrap: true }],
+    columns: 40,
+    rows: 24,
+    palette,
+  }).slice(2);
+  assert.ok(lines.length > 1, lines.join("|"));
+  assert.ok(lines[0].startsWith("ok  council  applied"), lines[0]);
+});
+
 test("P6 output lines without the wrap mark still truncate", () => {
   const lines = renderOutput({ header, lines: [NEXT_ITEM], columns: 60, rows: 24, palette }).slice(2);
   assert.equal(lines.length, 1);
@@ -388,7 +414,7 @@ function setupScreen() {
 function scrollFrames(screen, overrides) {
   const { maxStart } = payloadScrollMetrics({ screen, header, ...overrides });
   const frames = [];
-  let state = initialState({ ...screen, payloadPageSize: 1, payloadMaxStart: maxStart });
+  let state = initialState({ ...screen, payloadMaxStart: () => maxStart });
   for (let index = 0; index <= maxStart + 1; index += 1) {
     frames.push(frame(screen, state, overrides));
     state = reduce(state, KEY.PAGE_DOWN);

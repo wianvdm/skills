@@ -1,7 +1,7 @@
 const ANSI_PATTERN = /\x1b\[[0-?]*[ -/]*[@-~]/g;
 const ELLIPSIS = "...";
 const COLUMN_GAP = "  ";
-const SINGLE_PAGE_STEP = 1;
+const LINE_MARKER = /^\s*(?:\d+\.\s+)?/;
 
 function characterWidth(character) {
   const point = character.codePointAt(0);
@@ -55,20 +55,31 @@ function splitWideToken(token, width) {
   return pieces;
 }
 
+function spacedWords(text, width) {
+  const parts = text.split(/(\s+)/);
+  const words = [];
+  for (let index = 0; index < parts.length; index += 2) {
+    const gap = index === 0 ? "" : parts[index - 1];
+    splitWideToken(parts[index], width).forEach((piece, pieceIndex) => {
+      words.push({ gap: pieceIndex === 0 ? gap : " ", piece });
+    });
+  }
+  return words;
+}
+
 function wrapText(text, width) {
   const normalized = String(text).trim();
   if (!normalized || width <= 0) return [];
-  const words = normalized.split(/\s+/).flatMap((word) => splitWideToken(word, width));
   const lines = [];
   let current = "";
-  for (const word of words) {
-    const candidate = current ? `${current} ${word}` : word;
+  for (const { gap, piece } of spacedWords(normalized, width)) {
+    const candidate = current ? `${current}${gap}${piece}` : piece;
     if (visibleWidth(candidate) <= width) {
       current = candidate;
       continue;
     }
     if (current) lines.push(current);
-    current = word;
+    current = piece;
   }
   if (current) lines.push(current);
   return lines;
@@ -290,9 +301,11 @@ function payloadWindow(lines, available, pageIndex) {
 
 function wrapPayloadLine(line, columns) {
   if (line.command) return splitWideToken(line.text, Math.max(1, columns));
-  const indent = line.text.match(/^\s*/)[0];
-  const width = Math.max(1, columns - visibleWidth(indent));
-  return wrapText(line.text, width).map((text) => `${indent}${text}`);
+  const marker = line.text.match(LINE_MARKER)[0];
+  const hanging = " ".repeat(visibleWidth(marker));
+  const width = Math.max(1, columns - visibleWidth(marker));
+  return wrapText(line.text.slice(marker.length), width)
+    .map((text, index) => `${index === 0 ? marker : hanging}${text}`);
 }
 
 function wrappedPayload(screen, columns) {
@@ -319,7 +332,7 @@ function scrollPayloadLayout({ header, state, deferredLines, columns, rows }) {
 export function payloadScrollMetrics({ screen, header, deferredLines = [], columns, rows }) {
   const state = { screen, cursor: 0, checked: [], applyToRemaining: false, error: null };
   const { payload, availablePayload } = scrollPayloadLayout({ header, state, deferredLines, columns, rows });
-  return { pageSize: SINGLE_PAGE_STEP, maxStart: payloadPages(payload, availablePayload).length - 1 };
+  return { maxStart: payloadPages(payload, availablePayload).length - 1 };
 }
 
 export function renderFrame({ header, state, deferredLines = [], columns, rows, palette }) {

@@ -1,0 +1,58 @@
+# Installer commands
+
+Use the launch prefix, target and approvals resolved in `SKILL.md`. Every command below includes `--json`; write commands start without `--apply`.
+
+## Selection and source
+
+- Pass skill names as `--skill a,b`; repeat the flag or use comma-separated names. Match the user's selection exactly.
+- `update` without a selection defaults to every managed skill and fetches only skills whose remote version differs. Skills reported `unavailable` are skipped with their reason; other changes still plan. `install` requires `--skill` or an explicit `--all`.
+- `--source <path>` uses that checkout for `check` and `update`, and replaces the installer's own checkout for `install`.
+- `--remote <url>` selects the remote for `check` and `update`. The default is `https://github.com/wianvdm/skills.git`, branch `main`. Preserve source and remote flags on every re-plan and apply.
+- `-y` means `--apply`; this skill uses `--apply` to keep the write explicit. It passes `--on-conflict override` only after the explicit loss-of-local-edits approval in `SKILL.md`.
+
+## Decision flags
+
+Use a flag only when the installer names that decision and the user explicitly chooses its consequence. Add it to the next plan, then review the resulting plan before apply.
+
+| Decision | Permitted answer and flag |
+|---|---|
+| Conflict: discard my local edits | `--on-conflict override` |
+| Conflict: hold this skill | `--on-conflict keep-mine` |
+| Conflict: pin a snapshot of my copy, then update | `--on-conflict save-mine` |
+| Adopt an unmanaged differing skill | `--adopt snapshot` |
+| Allow a downgrade | `--allow-downgrade` |
+| Allow a major-version change | `--allow-major` |
+| Continue while a busy probe is active | `--even-if-busy` |
+| Convert a linked skill folder without touching its target | `--convert-links` |
+| Move extra files into the snapshot | `--clean-extras` |
+| Set aside a corrupt record and adopt | `--set-aside-record` |
+| Break a lock after reviewing its holder | `--break-lock` |
+| Leave external setup registered during remove | `--leave-setup` |
+| Restore across versions | `--allow-cross-version` |
+| Select a restore snapshot | `--snapshot <id>` |
+| Use a dirty source checkout | `--allow-dirty-source` |
+
+`override` requires its own question naming the loss of local edits and an explicit answer approving that loss, even when the user requested override initially. Do not disguise it as `save-mine`; that flag has different snapshot semantics and still requires its own answer.
+
+## Exits and failures
+
+| Command or phase | Exit | Action |
+|---|---:|---|
+| `status` | 0 | Report installed versus source versions, edits, held skills, pending setup and snapshots. It never contacts the remote. |
+| `check` | 0 | No skill updates; report any installer-version notice. An installer-only change still exits 0. |
+| `check` | 1 | Updates available; report them without applying. |
+| `check` | 3 | Remote unreachable; show the error and the installer's `--source <path>` fallback. |
+| Plan | 0 | No work; report the result and do not apply. |
+| Plan | 1 | Work or pending setup; explain and resolve every reported decision. |
+| Plan | 2 | Ask for the decision named in the output, add its flag, and re-plan without apply. |
+| Apply | 0 or 1 | Report applied work and anything still pending; 1 is not a crash. |
+| Any installer command | 2 | A decision or required input is missing; do not guess it. |
+| Any installer command | 3 | Error; preserve the message and rollback details, and stop. |
+| Any installer command | 130 | Interrupted; report that the installer exited without claiming completion. |
+| Manual `configure` | 0 | Report the JSON path and `created` or `exists` state. |
+| Manual `configure` | 2 | No source example or another usage stop; report it without creating a file. |
+| `sandbox` | command exit | Report the sandbox path and the action's own exit; do not relabel it as an installer plan exit. |
+
+A timeout, invalid JSON, or output inconsistent with these codes stops the run. Never retry a write blindly. Re-plan once after corrected input or drift; if the same failure repeats, return both commands, outputs and attempted correction.
+
+For `sandbox`, `--json` is a sandbox option and is also forwarded to the optional action. Create/action output is one JSON document on stdout containing the action fields plus `sandbox: { id, root, env }`; the id/root banner and environment lines go to stderr. `--json --list` returns `{ sandboxes: [...] }`; `--json --clean <id|all>` returns `{ cleaned: [...] }`. An action that itself writes must still go through the plan, question and apply loop inside the isolated target.

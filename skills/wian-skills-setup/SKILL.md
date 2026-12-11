@@ -3,7 +3,7 @@ name: wian-skills-setup
 description: Use on '/wian-skills-setup', or when asked to install, update, check, remove, restore, configure or sandbox these skills.
 argument-hint: "[preset <name>] [--status|--check|--update [skill...]|--install <skill...>|--remove <skill...>|--restore <skill>|--configure <skill> [instructions]|--sandbox [action]]"
 metadata:
-  version: "v1.0.0"
+  version: "v1.0.1"
 ---
 
 # Wian skills setup

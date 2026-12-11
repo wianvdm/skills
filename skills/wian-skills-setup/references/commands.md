@@ -8,6 +8,7 @@ Use the launch prefix, target and approvals resolved in `SKILL.md`. Every comman
 - `update` without a selection defaults to every managed skill and fetches only skills whose remote version differs. Skills reported `unavailable` are skipped with their reason; other changes still plan. `install` requires `--skill` or an explicit `--all`.
 - `--source <path>` uses that checkout for `check` and `update`, and replaces the installer's own checkout for `install`.
 - `--remote <url>` selects the remote for `check` and `update`. The default is `https://github.com/wianvdm/skills.git`, branch `main`. Preserve source and remote flags on every re-plan and apply.
+- `--json` never enters the TUI, so `--no-tui` and `SKILLS_NO_TUI=1` (numbered prompter) are not needed here.
 - `-y` means `--apply`; this skill uses `--apply` to keep the write explicit. It passes `--on-conflict override` only after the explicit loss-of-local-edits approval in `SKILL.md`.
 
 ## Decision flags

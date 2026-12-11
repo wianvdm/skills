@@ -104,7 +104,7 @@ function footerText(state) {
   if (screen.kind === "review") {
     return `up/down scroll · ${state.showDetail ? "d summary" : "d detail"} · enter continue${screen.back === false ? "" : " · esc back"} · q quit`;
   }
-  const scroll = screen.lines.length > 1 ? "up/down scroll · " : "";
+  const scroll = (screen.scrollLineCount ?? screen.lines.length) > 1 ? "up/down scroll · " : "";
   if (screen.kind === "confirm") return `${scroll}y yes · n no${screen.back === false ? "" : " · esc back"} · q quit`;
   return `${scroll}enter continue · q quit`;
 }
@@ -123,7 +123,9 @@ function optionLine(screen, state, index) {
 
 function optionDetail(option, columns) {
   if (!option?.detail) return [];
-  return wrapText(option.detail, Math.max(1, columns - 4)).map((line) => ({ text: `    ${line}`, tone: "dim" }));
+  return [option.detail].flat()
+    .flatMap((detail) => wrapText(detail, Math.max(1, columns - 4)))
+    .map((line) => ({ text: `    ${line}`, tone: "dim" }));
 }
 
 function allOptionLines(screen, state, columns) {
@@ -153,13 +155,29 @@ function optionLines({ screen, state, columns, available }) {
   return lines;
 }
 
-function staticLines(state) {
+function wrappedNoticeLine(line, columns) {
+  if (!line.text || visibleWidth(line.text) <= columns) return [line];
+  return wrapPayloadLine(line, columns).map((text) => ({ ...line, text, noTruncate: true }));
+}
+
+function noticeLines(screen, columns) {
+  const lines = screen.lines.map(contentLine);
+  if (!screen.wrapLines) return lines;
+  return lines.flatMap((line) => wrappedNoticeLine(line, columns));
+}
+
+export function noticeLineCount(screen, columns) {
+  return noticeLines(screen, columns).length;
+}
+
+function staticLines(state, columns) {
   const { screen } = state;
   if (screen.kind === "review") {
     const lines = state.showDetail ? screen.detail : screen.summary;
     return lines.map(contentLine);
   }
-  if (screen.kind === "confirm" || screen.kind === "notice") return screen.lines.map(contentLine);
+  if (screen.kind === "notice") return noticeLines(screen, columns);
+  if (screen.kind === "confirm") return screen.lines.map(contentLine);
   return [];
 }
 
@@ -167,12 +185,12 @@ function moreLine(count) {
   return { text: `... ${count} more`, tone: "dim" };
 }
 
-function staticBody(state, available) {
-  const lines = staticLines(state);
+function staticBody(state, available, columns) {
+  const lines = staticLines(state, columns);
   if (lines.length <= available) return lines;
   if (available < 3) return lines.slice(state.cursor, state.cursor + available);
   const maxStart = lines.length - available + 1;
-  const start = state.cursor;
+  const start = Math.min(state.cursor, lines.length - 1);
   const above = start > 0;
   const below = start < maxStart;
   const count = available - Number(above) - Number(below);
@@ -295,7 +313,7 @@ export function renderFrame({ header, state, deferredLines = [], columns, rows, 
   if (state.error) after.push({ text: state.error, tone: "error" });
   after.push({ text: footerText(state), tone: "dim" });
   const hasOptions = state.screen.kind === "select" || state.screen.kind === "checkbox";
-  const bodyLineCount = hasOptions ? state.screen.options.length : staticLines(state).length;
+  const bodyLineCount = hasOptions ? state.screen.options.length : staticLines(state, columns).length;
   const requiredBodyLines = Math.min(1, bodyLineCount);
   const fixedCount = heading.length + title.length + requiredBodyLines + after.length;
   const extras = clipExtraLines(deferred, payload, Math.max(0, rows - fixedCount));
@@ -303,7 +321,7 @@ export function renderFrame({ header, state, deferredLines = [], columns, rows, 
   const available = Math.max(0, rows - heading.length - title.length - extraCount - after.length);
   const body = hasOptions
     ? optionLines({ screen: state.screen, state, columns, available })
-    : staticBody(state, available);
+    : staticBody(state, available, columns);
   return [
     ...heading, ...extras.deferred, ...title, ...extras.payload, ...body, ...after,
   ].slice(0, rows).map((line) => styledLine(line, columns, palette));

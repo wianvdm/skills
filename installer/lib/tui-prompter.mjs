@@ -3,7 +3,7 @@ import { sandboxSetupLines } from "./sandbox.mjs";
 import { currentShellCommands, wrapCommand } from "./shell-command.mjs";
 import { MIN_COLUMNS, MIN_ROWS } from "./tui/color.mjs";
 import { decodeChunk, KEY } from "./tui/keys.mjs";
-import { payloadScrollMetrics } from "./tui/render.mjs";
+import { noticeLineCount, payloadScrollMetrics } from "./tui/render.mjs";
 import { createTerminal } from "./tui/terminal.mjs";
 
 export const BACK = Symbol("back");
@@ -64,16 +64,15 @@ function plural(count) {
 
 function payloadLines(payload, stdout, env) {
   const lines = payload.detail ? [payload.detail] : [];
-  if (payload.commands?.length || payload.undo?.length) {
-    lines.push(...sandboxSetupLines(env, { width: commandWidth(stdout) }));
-    lines.push("Run this in another terminal.");
-  }
+  const hasCommands = Boolean(payload.commands?.length || payload.undo?.length);
+  if (hasCommands) lines.push("Run this in another terminal.");
   for (const command of currentShellCommands(payload.commands ?? [])) {
     lines.push(...commandPayloadLines("Run", command, commandWidth(stdout)));
   }
   for (const command of currentShellCommands(payload.undo ?? [])) {
     lines.push(...commandPayloadLines("Undo", command, commandWidth(stdout)));
   }
+  if (hasCommands) lines.push(...sandboxSetupLines(env, { width: commandWidth(stdout) }));
   for (const [name, value] of Object.entries(payload.env ?? {})) lines.push(`  env: ${name}=${value}`);
   return lines;
 }
@@ -85,13 +84,22 @@ function stateTone(state) {
   return "dim";
 }
 
+function skillDetail(disabledReason, hints) {
+  const lines = [disabledReason, hints].filter(Boolean);
+  return lines.length ? lines : undefined;
+}
+
+function skillLabel(skill) {
+  if (skill.disabled && skill.disabledReason) return `${skill.name} · ${skill.disabledReason}`;
+  return `${skill.name} · ${skill.version ?? "none"} · ${skill.state} · ${skill.action}`;
+}
+
 function skillOption(skill) {
   const hints = Array.isArray(skill.hints) ? skill.hints.join("; ") : skill.hints;
-  const reason = skill.disabledReason ? ` · ${skill.disabledReason}` : "";
   return {
     value: skill.name,
-    label: `${skill.name} · ${skill.version ?? "none"} · ${skill.state} · ${skill.action}${reason}`,
-    detail: hints || undefined,
+    label: skillLabel(skill),
+    detail: skillDetail(skill.disabledReason, hints),
     tone: skill.disabled ? "dim" : stateTone(skill.state),
     checked: Boolean(skill.checked),
     disabled: Boolean(skill.disabled),
@@ -388,12 +396,15 @@ export function createTuiPrompter({ stdin, stdout, env, signal, onInterrupt }) {
     }, "Versions");
   }
 
+  const summaryOnlyLines = [];
+
   function showBlocked(lines, { returnToPicker }) {
-    deferOutput(lines.filter((line) => typeof line === "object" && line.tone === "error"));
+    const errorLines = lines.filter((line) => typeof line === "object" && line.tone === "error");
+    summaryOnlyLines.splice(0, summaryOnlyLines.length, ...errorLines);
+    const screen = { kind: "notice", title: "Cannot continue", lines, wrapLines: true };
     return request({
-      kind: "notice",
-      title: "Cannot continue",
-      lines,
+      ...screen,
+      scrollLineCount: noticeLineCount(screen, stdout.columns ?? MIN_COLUMNS),
       back: false,
       footer: returnToPicker ? "enter back to skills · q quit" : "enter close · q quit",
       quitValue: "quit",
@@ -420,11 +431,11 @@ export function createTuiPrompter({ stdin, stdout, env, signal, onInterrupt }) {
   }
 
   function summary() {
-    return terminal.summary();
+    return [...terminal.summary(), ...summaryOnlyLines];
   }
 
   function deferredSummary() {
-    return terminal.deferredSummary();
+    return [...terminal.deferredSummary(), ...summaryOnlyLines];
   }
 
   function close() {

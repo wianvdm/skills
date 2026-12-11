@@ -138,3 +138,20 @@ test("renderResult keeps non-TTY commands inline and unwrapped", () => {
     "",
   ].join("\n"));
 });
+
+test("P1 Next lists the restart notice first without reordering result notices", () => {
+  const result = {
+    results: [{ name: "council", status: "applied" }],
+    notices: [
+      "council: copy assets/preset.example.md to presets/<name>.md",
+      "Restart Claude Code to load skill changes.",
+    ],
+    exit: 0,
+  };
+  const output = renderResult(result, { columns: null });
+  assert.match(output, /Next\n  1\. Restart Claude Code to load skill changes\.\n  2\. Optional: council has a preset example\./);
+  assert.deepEqual(result.notices, [
+    "council: copy assets/preset.example.md to presets/<name>.md",
+    "Restart Claude Code to load skill changes.",
+  ]);
+});

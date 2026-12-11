@@ -659,7 +659,7 @@ test("MUST 2 Restore is disabled without saved copies and Remove cannot select u
   assert.match(result.output, /Restore[\s\S]*no saved copies/);
   const menuFrames = result.output.split("\x1b[H\x1b[2J").filter((frame) => frame.includes("Choose a command."));
   assert.ok(menuFrames.every((frame) => (frame.match(/no saved copies/g) ?? []).length === 1));
-  assert.match(result.output, /Remove · step 1 of 4 · Skills[\s\S]*alpha[^\n]*not installed by this tool/);
+  assert.match(result.output, /Remove · step 1 of 4 · Skills[\s\S]*alpha[^\n]*\n[^\n]*not installed by this tool/);
   assert.match(result.output, /! Press space to select a skill first\./);
   assertRestored(result);
 });

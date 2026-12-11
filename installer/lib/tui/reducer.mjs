@@ -28,7 +28,7 @@ function disabledOptionError(state, option) {
 function scrollLineCount(state) {
   const { screen } = state;
   if (screen.kind === "review") return (state.showDetail ? screen.detail : screen.summary).length;
-  return screen.lines.length;
+  return screen.scrollLineCount ?? screen.lines.length;
 }
 
 function move(state, delta) {

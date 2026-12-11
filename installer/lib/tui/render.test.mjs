@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { createPalette } from "./color.mjs";
 import { KEY } from "./keys.mjs";
 import { initialState, reduce } from "./reducer.mjs";
-import { renderFrame, renderOutput, renderTable, stripAnsi, visibleWidth } from "./render.mjs";
+import { noticeLineCount, renderFrame, renderOutput, renderTable, stripAnsi, visibleWidth } from "./render.mjs";
 
 const palette = createPalette(false);
 const header = {
@@ -281,4 +281,40 @@ test("ANSI stripping, visible widths, and tables align semantic cells", () => {
   const coloured = renderTable({ columns, rows, palette: createPalette(true), toneOf: (row, key) => key === "state" ? "ok" : null });
   assert.equal(visibleWidth(coloured[1]), visibleWidth("alpha  clean"));
   assert.match(coloured[1], /\x1b\[32mclean\x1b\[39m/);
+});
+
+const VERSIONS_TABLE = [
+  "skill   installed  available",
+  "commit       v1.0.0     v1.2.0",
+  "council      v1.1.0     v1.1.0",
+];
+
+test("R1 a notice keeps its column gaps unless it opts into wrapping", () => {
+  const screen = { kind: "notice", title: "Versions", lines: VERSIONS_TABLE };
+  const body = frame(screen, initialState(screen)).join("\n");
+  for (const line of VERSIONS_TABLE) assert.ok(body.includes(line), line);
+  const wrapped = { ...screen, wrapLines: true };
+  const fitting = frame(wrapped, initialState(wrapped)).join("\n");
+  for (const line of VERSIONS_TABLE) assert.ok(fitting.includes(line), line);
+});
+
+test("R2 a wrapped notice scrolls to its last wrapped line at small rows", () => {
+  const lines = [
+    { text: "! commit was not installed by this tool, so it cannot be removed here.", tone: "error" },
+    "",
+    "  To manage it, run Install and choose the save option.",
+  ];
+  const columns = 20;
+  const rows = 6;
+  const base = { kind: "notice", title: "Cannot continue", lines, wrapLines: true };
+  const screen = { ...base, scrollLineCount: noticeLineCount(base, columns) };
+  assert.ok(screen.scrollLineCount > lines.length);
+  let state = initialState(screen);
+  const seen = new Set();
+  for (let index = 0; index < screen.scrollLineCount + 2; index += 1) {
+    for (const line of frame(screen, state, { columns, rows })) seen.add(line.trim());
+    state = reduce(state, KEY.DOWN);
+  }
+  assert.ok(seen.has("the save option."), [...seen].join("|"));
+  assert.ok(seen.has("! commit was not"), [...seen].join("|"));
 });

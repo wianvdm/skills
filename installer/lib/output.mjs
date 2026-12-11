@@ -195,6 +195,10 @@ function nextNotice(notice) {
   return preset ? `Optional: ${preset[1]} has a preset example. Choose Configure to copy it.` : null;
 }
 
+function restartFirst(next) {
+  return [...next.filter((notice) => notice === RESTART_NOTICE), ...next.filter((notice) => notice !== RESTART_NOTICE)];
+}
+
 function skippedExit(result) {
   const count = skippedSkillCount(result);
   if ((result.exit ?? 0) !== 1 || count === 0) return `Exit: ${result.exit ?? 0}`;
@@ -223,7 +227,7 @@ export function renderResult(result, {
     if (nextLine) next.push(nextLine);
     else lines.push(notice);
   }
-  if (next.length) lines.push("Next", ...next.map((notice, index) => `  ${index + 1}. ${notice}`));
+  if (next.length) lines.push("Next", ...restartFirst(next).map((notice, index) => `  ${index + 1}. ${notice}`));
   if (result.removed) {
     for (const snapshot of result.removed) lines.push(`pruned ${snapshot.skill}/${snapshot.id}`);
   }

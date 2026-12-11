@@ -272,7 +272,7 @@ test("setup command labels and wrapped lines fit the terminal and round-trip", a
   assert.match(text(), /env: ORCHESTRATE_STATE_DIR=C:\/tmp\/state/);
 });
 
-test("sandbox setup commands warn and print environment lines before the command", async (t) => {
+test("sandbox setup prints environment lines after the commands", async (t) => {
   const env = {
     SKILLS_SANDBOX_ROOT: "C:/tmp/skills-sandbox-deadbeef",
     CLAUDE_CONFIG_DIR: "C:/tmp/skills-sandbox-deadbeef/claude",
@@ -293,7 +293,7 @@ test("sandbox setup commands warn and print environment lines before the command
   assert.match(text(), /Sandbox C:\/tmp\/skills-sandbox-deadbeef: set the matching environment lines/);
   assert.match(text(), /\$env:CLAUDE_CONFIG_DIR = 'C:\/tmp\/skills-sandbox-deadbeef\/claude'/);
   assert.match(text(), /export DEMO_STATE_DIR='C:\/tmp\/skills-sandbox-deadbeef\/demo-state'/);
-  assert.ok(text().indexOf("PowerShell:") < text().indexOf("  Run:"));
+  assert.ok(text().indexOf("PowerShell:") > text().indexOf("  Run:"));
 });
 
 test("escape on a non-navigable confirm shows a hint and only n declines", async (t) => {
@@ -390,4 +390,120 @@ test("q interrupts and close restores raw mode and the cursor", async (t) => {
   assert.deepEqual(stdin.rawModes, [true, false]);
   assert.ok(text().endsWith("\x1b[?1049l\x1b[?25h"));
   assert.equal(stdin.isPaused(), true);
+});
+
+function latestFrame(text) {
+  return text().split("\x1b[H\x1b[2J").at(-1);
+}
+
+test("P2 a disabled skill reason sits on its own line and is never clipped at 60 columns", async (t) => {
+  const { stdin, stdout, prompter, text } = fixture(t);
+  stdout.columns = 60;
+  stdout.rows = 24;
+  const selected = prompter.selectSkills([
+    {
+      name: "commit", version: "v1.0.0", state: "unmanaged", action: "skip",
+      hints: ["protected presets/**"], disabled: true, disabledReason: "not installed by this tool",
+    },
+    { name: "council", version: "v1.0.0", state: "clean", action: "update", hints: [] },
+  ]);
+  await delay(SETTLE_MS);
+  const frame = latestFrame(text);
+  assert.match(frame, /\n {4}not installed by this tool\n/);
+  assert.match(frame, /\n {4}protected presets\/\*\*\n/);
+  assert.doesNotMatch(frame.split("up/down move")[0], /\.\.\./);
+  await press(stdin, "\x1b[B");
+  await press(stdin, " ");
+  await press(stdin, "\r");
+  assert.deepEqual(await selected, { all: false, names: ["council"] });
+});
+
+test("R3 an unfocused disabled skill still shows its reason at 60 columns", async (t) => {
+  const { stdin, stdout, prompter, text } = fixture(t);
+  stdout.columns = 60;
+  stdout.rows = 24;
+  const selected = prompter.selectSkills([
+    { name: "council", version: "v1.0.0", state: "clean", action: "update", hints: [] },
+    {
+      name: "commit", version: "v1.0.0", state: "unmanaged", action: "skip",
+      hints: [], disabled: true, disabledReason: "not installed by this tool",
+    },
+  ]);
+  await delay(SETTLE_MS);
+  const row = latestFrame(text).split("\n").find((line) => line.includes("commit"));
+  assert.ok(row?.includes("not installed by this tool"), row);
+  assert.ok(!row.includes("..."), row);
+  await press(stdin, " ");
+  await press(stdin, "\r");
+  assert.deepEqual(await selected, { all: false, names: ["council"] });
+});
+
+const BLOCKED_LINES = [
+  { text: "! commit was not installed by this tool, so it cannot be removed here.", tone: "error" },
+  "",
+  "  To manage it, run Install and choose \"Save my copy, then install\".",
+];
+
+test("P3 a blocked notice wraps its lines instead of clipping them", async (t) => {
+  const { stdin, stdout, prompter, text } = fixture(t);
+  stdout.columns = 60;
+  stdout.rows = 24;
+  prompter.setContext({ command: "remove" });
+  const answer = prompter.showBlocked(BLOCKED_LINES, { returnToPicker: true });
+  await delay(SETTLE_MS);
+  const frame = latestFrame(text).split("enter back to skills")[0];
+  assert.doesNotMatch(frame, /\.\.\./);
+  assert.doesNotMatch(frame, /cannot be removed here\./);
+  assert.match(frame, /\n\S[^\n]*\n[^\n]*removed here\./);
+  assert.match(frame, /choose "Save my copy, then\n {2}install"\./);
+  await press(stdin, "\r");
+  assert.equal(await answer, "continue");
+});
+
+test("P4 a blocked reason prints once in the frame and once in the summary", async (t) => {
+  const { stdin, stdout, prompter, text } = fixture(t);
+  stdout.columns = 100;
+  stdout.rows = 24;
+  prompter.setContext({ command: "remove" });
+  const answer = prompter.showBlocked(BLOCKED_LINES, { returnToPicker: true });
+  await delay(SETTLE_MS);
+  assert.equal((latestFrame(text).match(/not installed by this tool/g) ?? []).length, 1);
+  await press(stdin, "\r");
+  await answer;
+  const reasonCount = (lines) => lines.map((line) => line.text ?? line)
+    .filter((line) => line.includes("not installed by this tool")).length;
+  assert.equal(reasonCount(prompter.deferredSummary()), 1);
+  assert.equal(reasonCount(prompter.summary()), 1);
+  const secondAnswer = prompter.showBlocked(BLOCKED_LINES, { returnToPicker: true });
+  await delay(SETTLE_MS);
+  await press(stdin, "\r");
+  await secondAnswer;
+  assert.equal(reasonCount(prompter.deferredSummary()), 1);
+});
+
+test("P5 setup lists Run and Undo before the sandbox environment lines", async (t) => {
+  const env = {
+    SKILLS_SANDBOX_ROOT: `C:/tmp/${"sandbox-".repeat(10)}root`,
+    CLAUDE_CONFIG_DIR: `C:/tmp/${"sandbox-".repeat(10)}root/claude`,
+  };
+  const { stdin, stdout, prompter, text } = fixture(t, env);
+  stdout.columns = 110;
+  stdout.rows = 32;
+  prompter.setContext({ command: "install" });
+  const answer = prompter.ask({
+    skill: "alpha",
+    step: { id: "register" },
+    state: "absent",
+    detail: "Registration is missing.",
+    commands: [displayCommand("claude mcp add orchestrate -- node server.mjs")],
+    undo: [displayCommand("claude mcp remove orchestrate -s user")],
+  });
+  await delay(SETTLE_MS);
+  const frame = latestFrame(text);
+  assert.match(frame, /Run this in another terminal\.\n {2}Run:[\s\S]*\n {2}Undo:/);
+  assert.ok(frame.includes("PowerShell:"), frame);
+  assert.ok(frame.indexOf("  Undo:") < frame.indexOf("PowerShell:"));
+  await press(stdin, "\x1b[B");
+  await press(stdin, "\r");
+  assert.equal(await answer, "skip");
 });

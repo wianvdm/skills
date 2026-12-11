@@ -10,15 +10,37 @@ export const BACK = Symbol("back");
 export const QUIT = "quit";
 const MENU_FOOTER = "enter back to menu · q quit";
 export const COMMAND_OPTIONS = [
-  { value: "status", label: "Status", detail: "Show managed state and snapshots without writing." },
-  { value: "check", label: "Check", detail: "Check managed skill and installer versions without planning changes." },
-  { value: "update", label: "Update", detail: "Plan managed skills whose source version changed." },
-  { value: "install", label: "Install", detail: "Add skills from the installer or a local source." },
-  { value: "remove", label: "Remove", detail: "Remove managed files while preserving user-owned files." },
-  { value: "restore", label: "Restore", detail: "Restore or prune snapshots." },
-  { value: "configure", label: "Configure", detail: "Copy a preset example without overwriting existing presets." },
-  { value: "sandbox", label: "Sandbox", detail: "Create an isolated skills and state environment." },
+  { value: "status", label: "Status", description: "See what is installed (changes nothing)" },
+  { value: "check", label: "Check", description: "Look for newer versions (changes nothing)" },
+  { value: "update", label: "Update", description: "Install newer versions of installed skills" },
+  { value: "install", label: "Install", description: "Add skills to this folder" },
+  { value: "remove", label: "Remove", description: "Remove installed skills, keep your own files" },
+  { value: "restore", label: "Restore", description: "Put back a saved copy" },
+  { value: "configure", label: "Configure", description: "Create a preset from a skill's example" },
+  { value: "sandbox", label: "Sandbox", description: "Try the installer in a throwaway folder" },
 ];
+const NEEDS_INSTALLED = ["check", "update", "remove", "configure"];
+const NO_SAVED_COPIES = { short: "no saved copies", reason: "Restore needs a saved copy." };
+const NOTHING_INSTALLED = { short: "nothing installed", reason: "Install a skill first." };
+const SKILL_COLUMNS = [
+  { key: "name", label: SKILL_LABEL },
+  { key: "version", label: "Version", optional: true },
+  { key: "state", label: "On this machine" },
+  { key: "action", label: "If selected" },
+];
+const COMMAND_COLUMNS = [{ key: "label", label: "Command" }, { key: "description", label: "Description" }];
+const STATE_WORDS = {
+  absent: "not installed",
+  unmanaged: "on disk, not tracked",
+  clean: "installed",
+  edited: "installed, you edited it",
+  held: "update skipped, your changes kept",
+  missing: "installed, files missing",
+  incomplete: "install unfinished",
+  invalid: "source invalid",
+  retired: "no longer offered",
+  linked: "linked folder",
+};
 
 const FLOW_STEPS = {
   install: { Skills: 1, Decide: 2, Plan: 3, Confirm: 4, total: 4 },
@@ -36,6 +58,13 @@ export class TuiInterruptError extends Error {
     this.name = "TuiInterruptError";
     this.exit = INTERRUPTED_EXIT;
   }
+}
+
+function commandStateLine(counts) {
+  if (!counts) return null;
+  const parts = [`${counts.available} available`, `${counts.installed} installed`];
+  if (counts.untracked > 0) parts.push(`${counts.untracked} on disk, not tracked`);
+  return parts.join(" · ");
 }
 
 function selectOption(option) {
@@ -79,30 +108,27 @@ function payloadLines(payload, stdout, env) {
   return lines;
 }
 
-function stateTone(state) {
-  if (["clean", "current", "applied"].includes(state)) return "ok";
-  if (["held", "pending", "conflict", "edited", "busy"].includes(state)) return "warn";
-  if (["invalid", "incomplete", "error"].includes(state)) return "error";
-  return "dim";
+function skillCells(skill) {
+  return {
+    name: skill.name,
+    version: skill.version ?? "none",
+    state: STATE_WORDS[skill.state] ?? skill.state,
+    action: skill.action,
+  };
 }
 
-function skillDetail(disabledReason, hints) {
-  const lines = [disabledReason, hints].filter(Boolean);
-  return lines.length ? lines : undefined;
-}
-
-function skillLabel(skill) {
-  if (skill.disabled && skill.disabledReason) return `${skill.name} · ${skill.disabledReason}`;
-  return `${skill.name} · ${skill.version ?? "none"} · ${skill.state} · ${skill.action}`;
+function disabledSkillCells(skill) {
+  const cells = skillCells(skill);
+  return { cells: { ...cells, state: skill.disabledReason, action: "" }, sizingCells: { ...cells, state: "", action: "" } };
 }
 
 function skillOption(skill) {
   const hints = Array.isArray(skill.hints) ? skill.hints.join("; ") : skill.hints;
   return {
     value: skill.name,
-    label: skillLabel(skill),
-    detail: skillDetail(skill.disabledReason, hints),
-    tone: skill.disabled ? "dim" : stateTone(skill.state),
+    label: skill.name,
+    ...(skill.disabled && skill.disabledReason ? disabledSkillCells(skill) : { cells: skillCells(skill) }),
+    detail: hints || undefined,
     checked: Boolean(skill.checked),
     disabled: Boolean(skill.disabled),
     disabledReason: skill.disabledReason,
@@ -358,25 +384,44 @@ export function createTuiPrompter({ stdin, stdout, env, signal, onInterrupt }) {
     terminal.resetSummary();
     const options = COMMAND_OPTIONS
       .filter((option) => !env.SKILLS_SANDBOX_ROOT || option.value !== "sandbox")
-      .map((option) => option.value === "restore" && context.hasSnapshots === false
-        ? {
-          ...option,
-          disabled: true,
-          disabledReason: "Restore needs a saved copy.",
-          label: `${option.label} · no saved copies`,
-          detail: "Restore needs a saved copy.",
-        }
-        : option);
+      .map(commandOption);
+    const stateLine = commandStateLine(context.counts);
     return request({
-      kind: "select", title: "Command", prompt: "Choose a command.", options, back: false, quitValue,
+      kind: "select",
+      title: "Command",
+      prompt: "Choose a command.",
+      lines: stateLine ? [{ text: stateLine, tone: "dim" }] : undefined,
+      columns: COMMAND_COLUMNS,
+      header: false,
+      options,
+      back: false,
+      quitValue,
     });
+  }
+
+  function commandUnavailable(command) {
+    if (command === "restore" && context.hasSnapshots === false) return NO_SAVED_COPIES;
+    if (NEEDS_INSTALLED.includes(command) && context.counts?.installed === 0) return NOTHING_INSTALLED;
+    return null;
+  }
+
+  function commandOption({ value, label, description }) {
+    const unavailable = commandUnavailable(value);
+    return {
+      value,
+      label,
+      cells: { label, description: unavailable?.short ?? description },
+      disabled: Boolean(unavailable),
+      disabledReason: unavailable?.reason,
+    };
   }
 
   function selectSkills(skills) {
     return request({
       kind: "checkbox",
       title: "Skills",
-      prompt: "Select at least one skill.",
+      prompt: `Which skills do you want to ${context.command ?? "choose"}?`,
+      columns: SKILL_COLUMNS,
       options: skills.map(skillOption),
     }, "Skills").then((selected) => {
       if (selected === BACK) return BACK;

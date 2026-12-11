@@ -67,7 +67,7 @@ test("enter on an empty checkbox shows an error and does not submit", () => {
   const state = initialState(checkbox());
   const next = reduce(state, KEY.ENTER);
   assert.equal(next.outcome, null);
-  assert.equal(next.error, "! Press space to select a skill first.");
+  assert.equal(next.error, "! Select at least one skill.");
   assert.deepEqual(next.checked, []);
 });
 
@@ -195,7 +195,7 @@ test("MUST 2 disabled skills cannot be selected and empty submit names the recov
   assert.deepEqual(state.checked, []);
   state = reduce(state, KEY.ENTER);
   assert.equal(state.outcome, null);
-  assert.equal(state.error, "! Press space to select a skill first.");
+  assert.equal(state.error, "! Select at least one skill.");
   state = reduce(state, KEY.ALL);
   assert.deepEqual(state.checked, ["c"]);
 });

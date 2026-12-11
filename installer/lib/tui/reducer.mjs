@@ -1,6 +1,6 @@
 import { KEY } from "./keys.mjs";
 
-const CHECKBOX_EMPTY_ERROR = "! Press space to select a skill first.";
+const CHECKBOX_EMPTY_ERROR = "! Select at least one skill.";
 const BACK_DISABLED_ERROR = "Back is not available on this screen.";
 const CONFIRM_ERROR = "Press y to confirm or n to decline.";
 const APPLY_CONFIRM_ERROR = "! Press y to apply or n to cancel.";

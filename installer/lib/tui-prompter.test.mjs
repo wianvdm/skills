@@ -88,19 +88,19 @@ test("command and skill screens expose context, consequences, and checkbox value
   await press(stdin, "\r");
   assert.equal(await command, "install");
   assert.match(text(), /sandbox deadbeef/);
-  assert.match(text(), /Add skills from the installer or a local source/);
+  assert.match(text(), /Install {4}Add skills to this folder/);
   for (const label of ["Status", "Check", "Update", "Install", "Remove", "Restore", "Configure", "Sandbox"]) {
     assert.match(text(), new RegExp(label));
   }
 
   const selected = prompter.selectSkills([
     { name: "alpha", version: "v1.0.0", state: "absent", action: "install", hints: ["protected presets/**"] },
-    { name: "beta", version: "v2.0.0", state: "clean", action: "review update", hints: [] },
+    { name: "beta", version: "v2.0.0", state: "clean", action: "update", hints: [] },
   ]);
   await press(stdin, "a");
   await press(stdin, "\r");
   assert.deepEqual(await selected, { all: true, names: [] });
-  assert.match(text(), /alpha · v1\.0\.0 · absent · install/);
+  assert.match(text(), /alpha {2}v1\.0\.0 {3}not installed {4}install/);
   assert.match(text(), /protected presets\/\*\*/);
 });
 
@@ -527,7 +527,7 @@ test("P2 a disabled skill reason sits on its own line and is never clipped at 60
   ]);
   await delay(SETTLE_MS);
   const frame = latestFrame(text);
-  assert.match(frame, /\n {4}not installed by this tool\n/);
+  assert.match(frame, /\n> \[ \] commit {3}v1\.0\.0 {3}not installed by this tool\n/);
   assert.match(frame, /\n {4}protected presets\/\*\*\n/);
   assert.doesNotMatch(frame.split("up/down move")[0], /\.\.\./);
   await press(stdin, "\x1b[B");
@@ -780,4 +780,75 @@ test("R8 setup paging reaches the last payload line when deferred lines sit abov
   await press(stdin, "\x1b[B");
   await press(stdin, "\r");
   assert.equal(await answer, "skip");
+});
+
+const MENU_SKILLS = [
+  { name: "commit", version: "v1.0.0", state: "unmanaged", action: "you decide", hints: [] },
+  { name: "council", version: "v1.0.0", state: "absent", action: "install", hints: [] },
+  { name: "loop", version: "v1.1.0", state: "clean", action: "update", hints: [] },
+];
+
+test("item 12 the picker names the command, uses plain state words and counts the selection", async (t) => {
+  const { stdin, prompter, text } = fixture(t);
+  prompter.setContext({ command: "install" });
+  const selected = prompter.selectSkills(MENU_SKILLS);
+  await delay(SETTLE_MS);
+  const frame = latestFrame(text);
+  assert.match(frame, /Which skills do you want to install\? +0 of 3 selected/);
+  assert.match(frame, /Skill +Version +On this machine +If selected/);
+  assert.match(frame, /commit +v1\.0\.0 +on disk, not tracked +you decide/);
+  assert.match(frame, /council +v1\.0\.0 +not installed +install/);
+  assert.match(frame, /loop +v1\.1\.0 +installed +update/);
+  assert.doesNotMatch(frame, /unmanaged|absent/);
+  await press(stdin, "\r");
+  assert.match(latestFrame(text), /! Select at least one skill\./);
+  await press(stdin, " ");
+  assert.match(latestFrame(text), /1 of 3 selected/);
+  await press(stdin, "\r");
+  assert.deepEqual(await selected, { all: false, names: ["commit"] });
+});
+
+test("item 14 the menu lists a description per command and one state line", async (t) => {
+  const { stdin, prompter, text } = fixture(t);
+  prompter.setContext({ counts: { available: 12, installed: 1, untracked: 2 }, hasSnapshots: true });
+  const command = prompter.selectCommand();
+  await delay(SETTLE_MS);
+  const frame = latestFrame(text);
+  assert.match(frame, /12 available · 1 installed · 2 on disk, not tracked/);
+  for (const description of [
+    "See what is installed \\(changes nothing\\)", "Look for newer versions", "Install newer versions of installed skills",
+    "Add skills to this folder", "Remove installed skills, keep your own files", "Put back a saved copy",
+    "Create a preset from a skill's example", "Try the installer in a throwaway folder",
+  ]) assert.match(frame, new RegExp(description));
+  assert.match(frame, /> Status {5}See what is installed/);
+  await press(stdin, "\r");
+  assert.equal(await command, "status");
+});
+
+test("item 14 inapplicable commands are disabled with a reason and enter explains it", async (t) => {
+  const { stdin, prompter, text } = fixture(t);
+  prompter.setContext({ counts: { available: 3, installed: 0, untracked: 0 }, hasSnapshots: false });
+  const command = prompter.selectCommand();
+  await delay(SETTLE_MS);
+  const frame = latestFrame(text);
+  assert.match(frame, /Update {5}nothing installed/);
+  assert.match(frame, /Restore {4}no saved copies/);
+  assert.match(frame, /Install {4}Add skills to this folder/);
+  await press(stdin, "\x1b[B");
+  await press(stdin, "\x1b[B");
+  await press(stdin, "\r");
+  assert.match(latestFrame(text), /! Install a skill first\./);
+  await press(stdin, "\x1b[B");
+  await press(stdin, "\r");
+  assert.equal(await command, "install");
+});
+
+test("item 14 the menu opens on Status and omits the state line before counts are known", async (t) => {
+  const { stdin, prompter, text } = fixture(t);
+  const command = prompter.selectCommand();
+  await delay(SETTLE_MS);
+  assert.match(latestFrame(text), /> Status/);
+  assert.doesNotMatch(latestFrame(text), /available/);
+  await press(stdin, "\r");
+  assert.equal(await command, "status");
 });

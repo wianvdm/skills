@@ -123,7 +123,7 @@ async function drive(run, args, actions, options = {}) {
 
 function selectAllAndReview() {
   return [
-    { text: "Select at least one skill.", key: "a" },
+    { text: "On this machine", key: "a" },
     { text: "[x] alpha", key: ENTER },
     { text: "Plan review", key: ENTER },
   ];
@@ -415,7 +415,7 @@ test("escape on prune confirmation shows a hint and preserves snapshots", async 
 test("escape from Skills returns to Command and releases the lock", async (t) => {
   const { box, run } = await fixture(t);
   const result = await drive(run, ["install"], [
-    { text: "Select at least one skill.", key: ESC },
+    { text: "On this machine", key: ESC },
     { text: "Choose a command.", key: "q" },
   ]);
   assert.equal(result.exit, INTERRUPTED_EXIT, result.stderr);
@@ -426,11 +426,11 @@ test("escape from Skills returns to Command and releases the lock", async (t) =>
 test("escape from Decisions returns to Skills and displays option consequences", async (t) => {
   const { box, run } = await adoptionFixture(t);
   const result = await drive(run, ["install"], [
-    { text: "Select at least one skill.", key: "a" },
+    { text: "On this machine", key: "a" },
     { text: "[x] alpha", key: ENTER },
     { text: "What should happen to your copy?", key: "\x1b[A" },
     { text: "Your copy is kept as a saved copy you can put back with Restore.", key: ESC },
-    { text: "Select at least one skill.", key: "q" },
+    { text: "On this machine", key: "q" },
   ]);
   assert.equal(result.exit, INTERRUPTED_EXIT, result.stderr);
   assert.match(result.output, /Your copy is kept as a saved copy you can put back with Restore/);
@@ -444,10 +444,10 @@ test("escape from Decisions returns to Skills and displays option consequences",
 test("escape from Plan review returns to Skills without writes", async (t) => {
   const { box, run } = await fixture(t);
   const result = await drive(run, ["install"], [
-    { text: "Select at least one skill.", key: "a" },
+    { text: "On this machine", key: "a" },
     { text: "[x] alpha", key: ENTER },
     { text: "Plan review", key: ESC },
-    { text: "Select at least one skill.", key: "q" },
+    { text: "On this machine", key: "q" },
   ]);
   assert.equal(result.exit, INTERRUPTED_EXIT, result.stderr);
   assertNoInstall(box);
@@ -481,7 +481,7 @@ for (const keyName of ["q", "ctrl-c"]) {
 
   test(`${keyName} at Skills exits 130 and releases the lock`, async (t) => {
     const { box, run } = await fixture(t);
-    const result = await drive(run, ["install"], [{ text: "Select at least one skill.", key }]);
+    const result = await drive(run, ["install"], [{ text: "On this machine", key }]);
     assert.equal(result.exit, INTERRUPTED_EXIT, result.stderr);
     assertNoInstall(box);
     assertRestored(result);
@@ -490,7 +490,7 @@ for (const keyName of ["q", "ctrl-c"]) {
   test(`${keyName} at Decisions exits 130 without adoption writes`, async (t) => {
     const { box, run } = await adoptionFixture(t);
     const result = await drive(run, ["install"], [
-      { text: "Select at least one skill.", key: "a" },
+      { text: "On this machine", key: "a" },
       { text: "[x] alpha", key: ENTER },
       { text: "What should happen to your copy?", key },
     ]);
@@ -504,7 +504,7 @@ for (const keyName of ["q", "ctrl-c"]) {
   test(`${keyName} at Plan review exits 130 without writes`, async (t) => {
     const { box, run } = await fixture(t);
     const result = await drive(run, ["install"], [
-      { text: "Select at least one skill.", key: "a" },
+      { text: "On this machine", key: "a" },
       { text: "[x] alpha", key: ENTER },
       { text: "Plan review", key },
     ]);
@@ -647,21 +647,28 @@ test("Restore is enabled when saved copies exist", async (t) => {
 });
 
 test("MUST 2 Restore is disabled without saved copies and Remove cannot select unmanaged skills", async (t) => {
-  const { run } = await adoptionFixture(t);
+  const { box, run } = await fixture(t);
+  assert.equal((await run(["install", "--all", "--apply"])).exit, 0);
+  replaceSource(box, {
+    alpha: { version: "v1.0.0", files: { "a.txt": "a" } },
+    beta: { version: "v1.0.0", files: { "a.txt": "b" } },
+  });
+  write(box.target, "beta/a.txt", "mine");
   const actions = Array.from({ length: 4 }, () => ({ text: "Choose a command.", key: DOWN }));
   actions.push(
     { text: "Choose a command.", key: ENTER },
+    { text: "not installed by this tool", key: DOWN },
     { text: "not installed by this tool", key: " " },
     { text: "not installed by this tool", key: ENTER },
-    { text: "! Press space to select a skill first.", key: "q" },
+    { text: "! Select at least one skill.", key: "q" },
   );
   const result = await drive(run, [], actions);
   assert.equal(result.exit, INTERRUPTED_EXIT, result.stderr);
-  assert.match(result.output, /Restore[\s\S]*no saved copies/);
+  assert.match(result.output, /Restore {4}no saved copies/);
   const menuFrames = result.output.split("\x1b[H\x1b[2J").filter((frame) => frame.includes("Choose a command."));
   assert.ok(menuFrames.every((frame) => (frame.match(/no saved copies/g) ?? []).length === 1));
-  assert.match(result.output, /Remove · step 1 of 4 · Skills[\s\S]*alpha[^\n]*\n[^\n]*not installed by this tool/);
-  assert.match(result.output, /! Press space to select a skill first\./);
+  assert.match(result.output, /Remove · step 1 of 4 · Skills[\s\S]*beta[^\n]*not installed by this tool/);
+  assert.match(result.output, /! Select at least one skill\./);
   assertRestored(result);
 });
 
@@ -828,51 +835,33 @@ test("item 10 an explicit Status and a failing Configure keep one command per ru
 });
 
 test("item 10 a recoverable error offers the menu and the exit code is the last command's", async (t) => {
-  const { run } = await fixture(t);
-  const toConfigure = Array.from({ length: 6 }, () => ({ text: "Choose a command.", key: DOWN }));
+  const { box, run } = await fixture(t);
+  write(box.target, ".skills-install.json", "{broken");
   const failedThenStatus = await drive(run, [], [
-    ...toConfigure,
     { text: "Choose a command.", key: ENTER },
-    { text: "configure requires an installed skill.", key: ENTER },
+    { text: "Cannot continue", effect: () => fs.rmSync(path.join(box.target, ".skills-install.json")), key: ENTER },
     { text: "Choose a command.", key: ENTER },
     { text: "enter back to menu · q quit", key: "q" },
   ]);
   assert.equal(failedThenStatus.exit, 0, failedThenStatus.stderr);
-  assert.match(failedThenStatus.output, /Configure · Cannot continue/);
+  assert.match(failedThenStatus.output, /Status · Cannot continue/);
   assertRestored(failedThenStatus);
 
+  write(box.target, ".skills-install.json", "{broken");
   const quitAtError = await drive(run, [], [
-    ...toConfigure,
     { text: "Choose a command.", key: ENTER },
     { text: "enter back to menu · q quit", key: "q" },
   ]);
-  assert.equal(quitAtError.exit, 2, quitAtError.stderr);
-  assert.match(stripAnsi(quitAtError.output), /configure requires an installed skill\.[\s\S]*Exit: 2\n$/);
+  assert.equal(quitAtError.exit, 3, quitAtError.stderr);
+  assert.match(stripAnsi(quitAtError.output), /Exit: 3\n$/);
 
   const quitAtMenu = await drive(run, [], [
-    ...toConfigure,
     { text: "Choose a command.", key: ENTER },
     { text: "enter back to menu · q quit", key: ENTER },
     { text: "Choose a command.", key: "q" },
   ]);
-  assert.equal(quitAtMenu.exit, 2, quitAtMenu.stderr);
-  assert.match(quitAtMenu.stderr, /Error: configure requires an installed skill\./);
-});
-
-test("R1 a Check then Status then q ending shows no earlier phase or diagnostics", async (t) => {
-  const { box, run } = await fixture(t);
-  assert.equal((await run(["install", "--all", "--apply"])).exit, 0);
-  replaceSource(box, { alpha: { version: "v1.1.0", files: { "a.txt": "new" } } });
-  const result = await drive(run, ["--source", box.repo], [
-    { text: "Choose a command.", key: DOWN },
-    { text: "Choose a command.", key: ENTER },
-    { text: "enter back to menu · q quit", key: ENTER },
-    { text: "Choose a command.", key: ENTER },
-    { text: "enter back to menu · q quit", key: "q" },
-  ]);
-  const ending = stripAnsi(result.output.slice(result.output.lastIndexOf(RESTORE_TERMINAL)));
-  assert.doesNotMatch(ending, /Checking /);
-  assert.equal(ending.match(/Snapshot disk use:/g)?.length, 1);
+  assert.equal(quitAtMenu.exit, 3, quitAtMenu.stderr);
+  assert.match(quitAtMenu.stderr, /^Error: .+\n$/);
 });
 
 test("apply and JSON on a TTY never enter the alternate screen", async (t) => {
@@ -979,10 +968,10 @@ test("item 11 escape on decision 2 returns to decision 1 with its answer kept", 
 test("item 11 escape on the first decision still returns to the picker", async (t) => {
   const { run } = await twoAdoptionFixture(t);
   const result = await drive(run, ["install"], [
-    { text: "Select at least one skill.", key: "a" },
+    { text: "On this machine", key: "a" },
     { text: "[x] alpha", key: ENTER },
     { text: "Decision 1 of 2 · alpha", key: ESC },
-    { text: "Select at least one skill.", key: "q" },
+    { text: "On this machine", key: "q" },
   ]);
   assert.equal(result.exit, INTERRUPTED_EXIT, result.stderr);
   assertRestored(result);
@@ -1043,7 +1032,7 @@ test("item 11 escape from the Restore review returns to the snapshot picker with
   const { box, run, ids } = await restoreFixture(t);
   const older = `> alpha/${ids[0]}`;
   const result = await drive(run, ["restore"], [
-    { text: "Select at least one skill.", key: "a" },
+    { text: "On this machine", key: "a" },
     { text: "[x] alpha", key: ENTER },
     { text: "Choose a snapshot to restore.", key: DOWN },
     { text: older, key: ENTER },
@@ -1058,10 +1047,10 @@ test("item 11 escape from the Restore review returns to the snapshot picker with
 test("item 11 escape from the snapshot picker returns to the skill picker", async (t) => {
   const { run } = await restoreFixture(t);
   const result = await drive(run, ["restore"], [
-    { text: "Select at least one skill.", key: "a" },
+    { text: "On this machine", key: "a" },
     { text: "[x] alpha", key: ENTER },
     { text: "Choose a snapshot to restore.", key: ESC },
-    { text: "Select at least one skill.", key: "q" },
+    { text: "On this machine", key: "q" },
   ]);
   assert.equal(result.exit, INTERRUPTED_EXIT, result.stderr);
   assertRestored(result);
@@ -1073,13 +1062,13 @@ test("item 11 a menu-chosen Restore starts from the snapshot picker again after 
   const result = await drive(run, [], [
     ...toRestore,
     { text: "Choose a command.", key: ENTER },
-    { text: "Select at least one skill.", key: "a" },
+    { text: "On this machine", key: "a" },
     { text: "[x] alpha", key: ENTER },
     { text: "Choose a snapshot to restore.", key: DOWN },
     { text: `> alpha/${ids[0]}`, key: ENTER },
     { text: "Plan review", key: ESC },
     { text: `> alpha/${ids[0]}`, key: ESC },
-    { text: "Select at least one skill.", key: ESC },
+    { text: "On this machine", key: ESC },
     ...toRestore,
     { text: "Choose a command.", key: ENTER },
     { text: "Restore · step 1 of 4 · Skills", key: "a" },
@@ -1088,4 +1077,41 @@ test("item 11 a menu-chosen Restore starts from the snapshot picker again after 
   ]);
   assert.equal(result.exit, INTERRUPTED_EXIT, result.stderr);
   assertRestored(result);
+});
+
+test("item 14 the menu shows a state line and descriptions and never checks the network at startup", async (t) => {
+  const { box, run } = await fixture(t);
+  assert.equal((await run(["install", "--all", "--apply"])).exit, 0);
+  replaceSource(box, {
+    alpha: { version: "v1.0.0", files: { "a.txt": "a" } },
+    beta: { version: "v1.0.0", files: { "a.txt": "b" } },
+  });
+  write(box.target, "beta/a.txt", "mine");
+  const result = await drive(run, [], [{ text: "Choose a command.", key: "q" }], { env: { ...box.env, NO_COLOR: "1" } });
+  assert.equal(result.exit, INTERRUPTED_EXIT, result.stderr);
+  const frame = stripAnsi(result.output);
+  assert.match(frame, /2 available · 1 installed · 1 on disk, not tracked/);
+  assert.match(frame, /> Status {5}See what is installed \(changes nothing\)/);
+  assert.match(frame, /Restore {4}no saved copies/);
+  assert.doesNotMatch(frame, /Checking /);
+});
+
+test("item 12 the install picker is an aligned table with plain state words and a count", async (t) => {
+  const { box, run } = await fixture(t);
+  replaceSource(box, {
+    alpha: { version: "v1.0.0", files: { "a.txt": "a" } },
+    beta: { version: "v1.2.0", files: { "a.txt": "b" } },
+  });
+  write(box.target, "beta/a.txt", "mine");
+  const result = await drive(run, ["install"], [
+    { text: "On this machine", key: " " },
+    { text: "1 of 2 selected", key: "q" },
+  ], { env: { ...box.env, NO_COLOR: "1" } });
+  assert.equal(result.exit, INTERRUPTED_EXIT, result.stderr);
+  const frame = stripAnsi(result.output);
+  assert.match(frame, /Which skills do you want to install\? +0 of 2 selected/);
+  assert.match(frame, /Skill +Version +On this machine +If selected/);
+  assert.match(frame, /alpha +v1\.0\.0 +not installed +install/);
+  assert.match(frame, /beta +v1\.2\.0 +on disk, not tracked +you decide/);
+  assert.doesNotMatch(frame, /absent|unmanaged/);
 });

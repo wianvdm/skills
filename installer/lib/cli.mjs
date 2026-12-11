@@ -363,13 +363,13 @@ function reportInvalidSkills(source, reporter) {
 
 function skillAction(skill, command) {
   if (command === "remove") return skill.entry ? "remove" : "skip";
-  if (command === "restore") return "restore snapshot";
+  if (command === "restore") return "restore saved copy";
   if (skill.state === "absent") return "install";
-  if (skill.state === "unmanaged") return "adopt or leave";
+  if (skill.state === "unmanaged") return "you decide";
   if (skill.state === "retired") return "keep; remove separately";
   if (skill.state === "held") return "resolve held files";
   if (skill.state === "invalid") return "skip invalid source";
-  return "review update";
+  return "update";
 }
 
 function skillHints(skill) {
@@ -1338,6 +1338,27 @@ function flushMenuError({ lastError, lastExit, exitCode, stderr }) {
   return lastError;
 }
 
+function menuState({ target, source }) {
+  const recordRead = readRecord(target.skillsDir);
+  const scan = scanTarget({ target: target.skillsDir, record: usableRecord(recordRead), source });
+  return {
+    hasSnapshots: listSnapshots(target.stateDir).length > 0,
+    counts: {
+      available: scan.filter((skill) => skill.source).length,
+      installed: scan.filter((skill) => skill.entry).length,
+      untracked: scan.filter((skill) => skill.state === "unmanaged").length,
+    },
+  };
+}
+
+function chooseCommand({ flags, env, cwd, prompter, lastExit }) {
+  if (prompter.isTui) {
+    const target = prepareReadTarget({ flags, env, cwd });
+    prompter.setContext(menuState({ target, source: loadSource({ repoRoot: REPOSITORY_ROOT }) }));
+  }
+  return prompter.selectCommand({ quitValue: lastExit === null ? undefined : QUIT });
+}
+
 async function menuReturnAfterError({ error, menuLoop, prompter, signal }) {
   if (!menuLoop || signal.aborted || !(error instanceof CliError)) throw error;
   if (await prompter.showError(error.message) === QUIT) throw error;
@@ -1420,7 +1441,6 @@ export async function main(argv = process.argv.slice(2), options = {}) {
         target: target.skillsDir,
         source: source.commit ?? "unknown",
         sandboxId: env.SKILLS_SANDBOX_ID,
-        hasSnapshots: listSnapshots(target.stateDir).length > 0,
       });
     }
     let requestedCommand = parsed.command;
@@ -1433,7 +1453,7 @@ export async function main(argv = process.argv.slice(2), options = {}) {
       }
       const menuLoop = requestedCommand === null && Boolean(prompter?.isTui);
       const command = requestedCommand ?? (interactive
-        ? await prompter.selectCommand({ quitValue: lastExit === null ? undefined : QUIT })
+        ? await chooseCommand({ flags: parsed.flags, env, cwd, prompter, lastExit })
         : "status");
       if (command === QUIT) return finish(lastExit);
       prompter?.setContext({ command });

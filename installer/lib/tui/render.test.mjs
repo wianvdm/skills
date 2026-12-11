@@ -57,11 +57,11 @@ test("checkbox frame snapshot includes toggles and an error hint", () => {
     "skills installer · step 2 of 5 · Skills",
     "target C:/tmp/skills · source abc123",
     "Choose skills",
-    "Select at least one.",
+    "Select at least one.                        0 of 2 selected",
     "> [ ] Alpha",
     "    Will be updated.",
     "  [ ] Beta",
-    "! Press space to select a skill first.",
+    "! Select at least one skill.",
     "up/down move · space toggle · a all/none · enter continue...",
   ]);
 });
@@ -453,4 +453,94 @@ test("R7 wrapped detail collapses tabs and newlines into single spaces", () => {
   const lines = frame(screen);
   assert.ok(lines.includes("    one two three"), lines.join("|"));
   assert.ok(lines.every((line) => !/[\t\n]/.test(line)));
+});
+
+const PICKER_COLUMNS = [
+  { key: "name", label: "Skill" },
+  { key: "version", label: "Version", optional: true },
+  { key: "state", label: "On this machine" },
+  { key: "action", label: "If selected" },
+];
+
+function pickerOption(name, state, action, extra = {}) {
+  return {
+    value: name, label: name, cells: { name, version: "v1.0.0", state, action }, ...extra,
+  };
+}
+
+function pickerScreen() {
+  return {
+    kind: "checkbox",
+    title: "Skills",
+    prompt: "Which skills do you want to install?",
+    columns: PICKER_COLUMNS,
+    options: [
+      pickerOption("commit", "on disk, not tracked", "you decide", { checked: true }),
+      pickerOption("council", "not installed", "install", { checked: true }),
+      pickerOption("loop", "not installed", "install"),
+      pickerOption("wian-skills-setup", "not installed by this tool", "", {
+        disabled: true,
+        sizingCells: { name: "wian-skills-setup", version: "v1.0.0", state: "", action: "" },
+      }),
+    ],
+  };
+}
+
+test("item 12 picker aligns a header over every column and counts the selection", () => {
+  const lines = frame(pickerScreen(), initialState(pickerScreen()), { columns: 80, rows: 16 });
+  assert.deepEqual(lines.slice(2), [
+    "Skills",
+    "Which skills do you want to install?                            2 of 3 selected",
+    "      Skill              Version  On this machine       If selected",
+    "> [x] commit             v1.0.0   on disk, not tracked  you decide",
+    "  [x] council            v1.0.0   not installed         install",
+    "  [ ] loop               v1.0.0   not installed         install",
+    "  [ ] wian-skills-setup  v1.0.0   not installed by this tool",
+    "up/down move · space toggle · a all/none · enter continue · esc back · q quit",
+  ]);
+});
+
+test("item 12 picker keeps selectable rows normal weight and marks checked boxes green", () => {
+  const colored = createPalette(true);
+  const state = reduce(initialState(pickerScreen()), KEY.DOWN);
+  const lines = frame(pickerScreen(), state, { columns: 80, rows: 16, palette: colored });
+  const commit = lines.find((line) => line.includes("commit"));
+  assert.ok(commit.includes(colored.ok("[x]")), commit);
+  assert.doesNotMatch(commit, /\x1b\[2m/);
+  assert.doesNotMatch(lines.find((line) => line.includes("loop")), /\x1b\[/);
+  assert.match(lines.find((line) => line.includes("wian-skills-setup")), /^\x1b\[2m/);
+});
+
+test("item 12 picker drops the version column before clipping a row at 60 columns", () => {
+  const lines = frame(pickerScreen(), initialState(pickerScreen()), { columns: 60, rows: 16 });
+  const rows = lines.filter((line) => /\[[x ]\]/.test(line));
+  assert.equal(rows.length, 4);
+  for (const row of rows) {
+    assert.ok(visibleWidth(row) <= 60, row);
+    assert.ok(!row.includes("..."), row);
+    assert.ok(!row.includes("v1.0.0"), row);
+  }
+  assert.ok(rows[3].includes("not installed by this tool"), rows[3]);
+});
+
+test("item 14 a select screen lists a description beside every command without a header", () => {
+  const screen = {
+    kind: "select",
+    title: "Command",
+    prompt: "Choose a command.",
+    lines: [{ text: "12 available · 1 installed", tone: "dim" }],
+    columns: [{ key: "label", label: "Command" }, { key: "description", label: "Description" }],
+    header: false,
+    options: [
+      { value: "status", label: "Status", cells: { label: "Status", description: "See what is installed" } },
+      { value: "restore", label: "Restore", cells: { label: "Restore", description: "no saved copies" }, disabled: true },
+    ],
+  };
+  assert.deepEqual(frame(screen, initialState(screen), { columns: 80 }).slice(2, -1), [
+    "Command",
+    "Choose a command.",
+    "12 available · 1 installed",
+    "> Status   See what is installed",
+    "  Restore  no saved copies",
+  ]);
 });

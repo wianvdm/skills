@@ -1,8 +1,14 @@
+import { createPalette } from "./color.mjs";
+
 const ANSI_PATTERN = /\x1b\[[0-?]*[ -/]*[@-~]/g;
 const ELLIPSIS = "...";
 const COLUMN_GAP = "  ";
 const SCROLL_HINT = "up/down scroll · ";
 const LINE_MARKER = /^\s*(?:\d+\.\s+)?/;
+const PLAIN_PALETTE = createPalette(false);
+const CHECKBOX_PREFIX_WIDTH = 6;
+const SELECT_PREFIX_WIDTH = 2;
+const CHECKBOX_MARK = { start: 2, end: 5, tone: "ok" };
 
 function characterWidth(character) {
   const point = character.codePointAt(0);
@@ -121,16 +127,73 @@ function footerText(state, scrollHint) {
   return `${scroll}enter continue · q quit`;
 }
 
-function optionLine(screen, state, index) {
+function optionTone(option, focused) {
+  if (option.disabled) return "dim";
+  return focused ? "selected" : option.tone ?? null;
+}
+
+function tableOptionLine({ screen, state, index, row }) {
+  const option = screen.options[index];
+  const focused = index === state.cursor;
+  const marker = focused ? ">" : " ";
+  const checkbox = screen.kind === "checkbox";
+  const checked = checkbox && state.checked.includes(option.value);
+  const box = checkbox ? ` [${checked ? "x" : " "}]` : "";
+  const mark = checked && !focused && !option.disabled ? CHECKBOX_MARK : null;
+  return { text: `${marker}${box} ${row}`.trimEnd(), tone: optionTone(option, focused), mark };
+}
+
+function optionLine(screen, state, index, table) {
+  if (table) return tableOptionLine({ screen, state, index, row: table.rows[index] });
   const option = screen.options[index];
   const focused = index === state.cursor;
   const marker = focused ? ">" : " ";
   const checked = screen.kind === "checkbox" ? state.checked.includes(option.value) : state.applyToRemaining;
   const checkbox = screen.kind === "checkbox" || option.repeat ? ` [${checked ? "x" : " "}]` : "";
-  return {
-    text: `${marker}${checkbox} ${option.label}`,
-    tone: option.disabled ? "dim" : focused ? "selected" : option.tone ?? null,
-  };
+  return { text: `${marker}${checkbox} ${option.label}`, tone: optionTone(option, focused) };
+}
+
+function buildTable(screen, columns) {
+  const lines = renderTable({
+    columns,
+    rows: screen.options.map((option) => option.cells),
+    sizingRows: screen.options.map((option) => option.sizingCells ?? option.cells),
+    palette: PLAIN_PALETTE,
+  }).map((line) => line.trimEnd());
+  return { header: lines[0], rows: lines.slice(1) };
+}
+
+function optionTable(screen, availableColumns) {
+  if (!screen.columns) return null;
+  const prefix = screen.kind === "checkbox" ? CHECKBOX_PREFIX_WIDTH : SELECT_PREFIX_WIDTH;
+  const full = buildTable(screen, screen.columns);
+  if (full.rows.every((row) => prefix + visibleWidth(row) <= availableColumns)) return full;
+  return buildTable(screen, screen.columns.filter((column) => !column.optional));
+}
+
+function tableHeaderLines(screen, table) {
+  if (!table || screen.header === false) return [];
+  const indent = " ".repeat(screen.kind === "checkbox" ? CHECKBOX_PREFIX_WIDTH : SELECT_PREFIX_WIDTH);
+  return [{ text: `${indent}${table.header}`.trimEnd(), tone: "bold" }];
+}
+
+function selectedCountLine(state, width) {
+  const { screen } = state;
+  const total = screen.options.filter((option) => !option.disabled).length;
+  const count = `${state.checked.length} of ${total} selected`;
+  const gap = Math.max(2, width - visibleWidth(screen.prompt) - visibleWidth(count));
+  return `${screen.prompt}${" ".repeat(gap)}${count}`;
+}
+
+function promptText(state, columns) {
+  if (state.screen.kind !== "checkbox") return state.screen.prompt;
+  return selectedCountLine(state, columns - 1);
+}
+
+function titleLines(state, columns) {
+  const title = [{ text: state.screen.title, tone: "bold" }];
+  if (state.screen.prompt !== undefined) title.push({ text: promptText(state, columns), tone: null });
+  return title;
 }
 
 function optionDetail(option, columns) {
@@ -140,17 +203,23 @@ function optionDetail(option, columns) {
     .map((line) => ({ text: `    ${line}`, tone: "dim" }));
 }
 
-function allOptionLines(screen, state, columns) {
+function allOptionLines(screen, state, columns, table) {
   return screen.options.flatMap((option, index) => [
-    optionLine(screen, state, index),
+    optionLine(screen, state, index, table),
     ...optionDetail(option, columns),
   ]);
 }
 
 function optionLines({ screen, state, columns, available }) {
   if (screen.options.length === 0) return [];
+  const table = optionTable(screen, columns);
+  const header = tableHeaderLines(screen, table);
+  return [...header, ...windowedOptionLines({ screen, state, columns, available: available - header.length, table })];
+}
+
+function windowedOptionLines({ screen, state, columns, available, table }) {
   if (screen.showAllDetails) {
-    const all = allOptionLines(screen, state, columns);
+    const all = allOptionLines(screen, state, columns, table);
     if (all.length <= available) return all;
   }
   const detail = optionDetail(screen.options[state.cursor], columns);
@@ -161,7 +230,7 @@ function optionLines({ screen, state, columns, available }) {
   const end = Math.min(screen.options.length, start + count);
   const lines = [];
   for (let index = start; index < end; index += 1) {
-    lines.push(optionLine(screen, state, index));
+    lines.push(optionLine(screen, state, index, table));
     if (index === state.cursor) lines.push(...visibleDetail);
   }
   return lines;
@@ -214,10 +283,20 @@ function staticBody(state, available, columns) {
   ];
 }
 
+function tonedText(text, tone, palette) {
+  if (!text || !tone || typeof palette[tone] !== "function") return text;
+  return palette[tone](text);
+}
+
 function styledLine(line, columns, palette) {
   const text = line.noTruncate ? line.text : fitLine(line.text, columns);
-  if (line.tone && typeof palette[line.tone] === "function") return palette[line.tone](text);
-  return text;
+  if (!line.mark) return tonedText(text, line.tone, palette);
+  const { start, end, tone } = line.mark;
+  return [
+    tonedText(text.slice(0, start), line.tone, palette),
+    tonedText(text.slice(start, end), tone, palette),
+    tonedText(text.slice(end), line.tone, palette),
+  ].join("");
 }
 
 export function stripAnsi(text) {
@@ -319,8 +398,7 @@ function wrappedPayload(screen, columns) {
 
 function scrollPayloadLayout({ header, state, deferredLines, columns, rows }) {
   const heading = headerLines(header);
-  const title = [{ text: state.screen.title, tone: "bold" }];
-  if (state.screen.prompt !== undefined) title.push({ text: state.screen.prompt, tone: null });
+  const title = titleLines(state, columns);
   const deferred = deferredLines.map(contentLine);
   const after = [];
   if (state.error) after.push({ text: state.error, tone: "error" });
@@ -345,14 +423,13 @@ export function renderFrame({ header, state, deferredLines = [], columns, rows, 
     ].slice(0, rows).map((line) => styledLine(line, columns, palette));
   }
   const heading = headerLines(header);
-  const title = [{ text: state.screen.title, tone: "bold" }];
-  if (state.screen.prompt !== undefined) title.push({ text: state.screen.prompt, tone: null });
+  const title = titleLines(state, columns);
   const deferred = deferredLines.map(contentLine);
   const payload = state.screen.kind === "select" ? wrappedPayload(state.screen, columns) : [];
   const errorLines = state.error ? [{ text: state.error, tone: "error" }] : [];
   const afterCount = errorLines.length + 1;
   const hasOptions = state.screen.kind === "select" || state.screen.kind === "checkbox";
-  const bodyLineCount = hasOptions ? state.screen.options.length : staticLines(state, columns).length;
+  const bodyLineCount = hasOptions ? state.screen.options.length + (state.screen.columns ? 1 : 0) : staticLines(state, columns).length;
   const requiredBodyLines = Math.min(1, bodyLineCount);
   const fixedCount = heading.length + title.length + requiredBodyLines + afterCount;
   const extras = clipExtraLines(deferred, payload, Math.max(0, rows - fixedCount));
@@ -388,13 +465,14 @@ function formatTableRow({ cells, widths, palette, toneAt }) {
     const tone = toneAt(index);
     const styled = tone && typeof palette[tone] === "function" ? palette[tone](cell) : cell;
     if (index === cells.length - 1) return styled;
-    return `${styled}${" ".repeat(widths[index] - visibleWidth(cell))}`;
+    return `${styled}${" ".repeat(Math.max(0, widths[index] - visibleWidth(cell)))}`;
   }).join(COLUMN_GAP);
 }
 
-export function renderTable({ columns, rows, palette, toneOf = () => null }) {
-  const cells = rows.map((row) => columns.map(({ key }) => String(row[key] ?? "")));
-  const widths = tableWidths(columns, cells);
+export function renderTable({ columns, rows, palette, toneOf = () => null, sizingRows = rows }) {
+  const toCells = (list) => list.map((row) => columns.map(({ key }) => String(row[key] ?? "")));
+  const cells = toCells(rows);
+  const widths = tableWidths(columns, toCells(sizingRows));
   const header = columns.map((column) => String(column.label));
   const lines = [formatTableRow({ cells: header, widths, palette, toneAt: () => "bold" })];
   rows.forEach((row, rowIndex) => {

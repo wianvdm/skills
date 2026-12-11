@@ -9,7 +9,8 @@ const PLAIN_PALETTE = createPalette(false);
 const CHECKBOX_PREFIX_WIDTH = 6;
 const SELECT_PREFIX_WIDTH = 2;
 const FOOTER_SEPARATOR = " · ";
-const FOOTER_KEEP_VERBS = new Set(["esc", "q"]);
+const FOOTER_KEEP_VERBS = new Set(["esc", "?", "q"]);
+const HELP_HINT = " · ? help";
 const CHECKBOX_MARK = { start: 2, end: 5, tone: "ok" };
 
 function characterWidth(character) {
@@ -134,8 +135,10 @@ function footerKey(item) {
 function fitFooter(text, columns) {
   if (visibleWidth(text) <= columns) return text;
   const items = text.split(FOOTER_SEPARATOR);
-  const keysOnly = items.map((item) => FOOTER_KEEP_VERBS.has(footerKey(item)) ? item : footerKey(item));
-  const kept = [...keysOnly];
+  for (let index = 0; index < items.length && visibleWidth(items.join(FOOTER_SEPARATOR)) > columns; index += 1) {
+    if (!FOOTER_KEEP_VERBS.has(footerKey(items[index]))) items[index] = footerKey(items[index]);
+  }
+  const kept = items;
   while (visibleWidth(kept.join(FOOTER_SEPARATOR)) > columns && kept.length > 2) kept.shift();
   return kept.join(FOOTER_SEPARATOR);
 }
@@ -154,17 +157,17 @@ function footerText(state, scrollHint) {
   const { screen } = state;
   if (screen.footer) return screen.footer;
   if (screen.kind === "checkbox") {
-    return `up/down move · space toggle · a all/none · enter continue${screen.back === false ? "" : " · esc back"} · q quit`;
+    return `up/down move · space toggle · a all/none · enter continue${screen.back === false ? "" : " · esc back"}${HELP_HINT} · q quit`;
   }
   if (screen.kind === "select") {
-    return `up/down move · enter continue${screen.back === false ? "" : " · esc back"} · q quit`;
+    return `up/down move · enter continue${screen.back === false ? "" : " · esc back"}${HELP_HINT} · q quit`;
   }
   if (screen.kind === "review") {
-    return `${scrollHint}${state.showDetail ? "d summary" : "d detail"} · enter continue${screen.back === false ? "" : " · esc back"} · q quit`;
+    return `${scrollHint}${state.showDetail ? "d summary" : "d detail"} · enter continue${screen.back === false ? "" : " · esc back"}${HELP_HINT} · q quit`;
   }
   const scroll = (screen.scrollLineCount ?? screen.lines.length) > 1 ? SCROLL_HINT : "";
-  if (screen.kind === "confirm") return `${scroll}y yes · n no${screen.back === false ? "" : " · esc back"} · q quit`;
-  return `${scroll}enter continue · q quit`;
+  if (screen.kind === "confirm") return `${scroll}y yes · n no${screen.back === false ? "" : " · esc back"}${HELP_HINT} · q quit`;
+  return `${scroll}enter continue${HELP_HINT} · q quit`;
 }
 
 function optionTone(option, focused) {

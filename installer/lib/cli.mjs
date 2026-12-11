@@ -54,7 +54,7 @@ const BOOLEAN_OPTIONS = new Map([
   ["--break-lock", "breakLock"], ["--set-aside-record", "setAsideRecord"],
   ["--allow-dirty-source", "allowDirtySource"], ["--repair", "repair"],
   ["--allow-cross-version", "allowCrossVersion"], ["--prune", "prune"],
-  ["--include-pinned", "includePinned"], ["--version", "version"],
+  ["--include-pinned", "includePinned"], ["--version", "version"], ["--no-tui", "noTui"],
 ]);
 
 class CliError extends Error {
@@ -1440,7 +1440,8 @@ export async function main(argv = process.argv.slice(2), options = {}) {
       const prompterSettings = {
         ...prompterOptions, stdin, stdout, env, signal: controller.signal, onInterrupt: abort,
       };
-      const useTui = !parsed.flags.json && tuiSupported({ env, stdin, stdout });
+      const plainRequested = parsed.flags.noTui || env.SKILLS_NO_TUI === "1";
+      const useTui = !parsed.flags.json && !plainRequested && tuiSupported({ env, stdin, stdout });
       prompter = useTui ? createTuiPrompter(prompterSettings) : createPrompter(prompterSettings);
       if (prompter.isTui) reporter.deferOutput(prompter.deferOutput);
       const target = prepareReadTarget({ flags: parsed.flags, env, cwd });

@@ -127,7 +127,7 @@ test("confirm ignores enter for submission and requires explicit y or n", () => 
   const initial = initialState(screen);
   const enter = reduce(initial, KEY.ENTER);
   assert.equal(enter.outcome, null);
-  assert.match(enter.error, /Press y/);
+  assert.equal(enter.error, "! Press y to confirm or n to decline.");
   assert.deepEqual(reduce(enter, KEY.YES).outcome, { type: "submit", value: true });
   assert.deepEqual(reduce(initial, KEY.NO).outcome, { type: "submit", value: false });
 });
@@ -179,7 +179,7 @@ test("notice submits continue and cannot go back", () => {
   const screen = { kind: "notice", title: "Done", lines: ["Finished."], back: false };
   const initial = initialState(screen);
   assert.deepEqual(reduce(initial, KEY.ENTER).outcome, { type: "submit", value: "continue" });
-  assert.match(reduce(initial, KEY.BACK).error, /not available/);
+  assert.equal(reduce(initial, KEY.BACK).error, "! Back is not available on this screen.");
 });
 
 test("MUST 2 disabled skills cannot be selected and empty submit names the recovery key", () => {
@@ -219,4 +219,33 @@ test("R2 an initial repeat starts the toggle on and the answer submits it", () =
   const state = initialState(screen);
   assert.equal(state.applyToRemaining, true);
   assert.deepEqual(reduce(state, KEY.ENTER).outcome, { type: "submit", value: "b", repeat: true });
+});
+
+test("item 16 ? opens the help notice and any key returns to the same screen", () => {
+  const screen = checkbox();
+  let state = reduce(reduce(initialState(screen), KEY.DOWN), KEY.SPACE);
+  const before = state;
+  state = reduce(state, KEY.HELP);
+  assert.equal(state.screen.kind, "notice");
+  assert.equal(state.screen.title, "Help");
+  assert.equal(state.outcome, null);
+  for (const key of [KEY.BACK, KEY.QUIT, KEY.ENTER, KEY.HELP, KEY.SPACE]) {
+    assert.deepEqual(reduce(state, key), before);
+  }
+  assert.deepEqual(before.checked, ["b"]);
+});
+
+test("item 16 help scrolls with the arrows and Ctrl-C still interrupts", () => {
+  const help = reduce(initialState(select()), KEY.HELP);
+  assert.equal(reduce(help, KEY.DOWN).cursor, 1);
+  assert.equal(reduce(help, KEY.DOWN).screen.kind, "notice");
+  assert.deepEqual(reduce(help, KEY.INTERRUPT).outcome, { type: "interrupt" });
+});
+
+test("item 16 help lists the keys and five glossary terms", () => {
+  const text = reduce(initialState(select()), KEY.HELP).screen.lines.map((line) => line.text ?? line).join("\n");
+  for (const key of ["up/down", "space", "enter", "esc", "q"]) assert.ok(text.includes(key), key);
+  for (const term of ["on disk, not tracked", "take over", "saved copy", "update skipped", "yours, never overwritten"]) {
+    assert.ok(text.includes(term), term);
+  }
 });

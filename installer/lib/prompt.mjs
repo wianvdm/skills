@@ -8,6 +8,8 @@ import { COMMAND_OPTIONS } from "./tui-prompter.mjs";
 
 const DEFAULT_STALE_INPUT_WINDOW_MS = 40;
 const CONFIRM_ALLOWED = "enter 1, 2, y, yes, n, or no";
+const SKILLS_HINT = "numbers separated by commas, or a for all";
+const INVALID_MARKER = "! ";
 const INVALID = Symbol("invalid");
 export const MAX_ATTEMPTS = 3;
 
@@ -58,12 +60,12 @@ function printPayload(stdout, payload, env) {
   for (const [name, value] of Object.entries(payload.env ?? {})) stdout.write(`  env: ${name}=${value}\n`);
 }
 
-function numberedPrompt(question, options) {
+function numberedPrompt(question, options, hint) {
   const lines = options.map((option, index) => {
     const consequence = optionConsequence(option);
     return `  ${index + 1}) ${optionLabel(option)}${consequence ? ` - ${consequence}` : ""}`;
   });
-  return `${question}\n${lines.join("\n")}\n> `;
+  return `${question.replace(/[.:]$/, "")} (${hint}):\n${lines.join("\n")}\n> `;
 }
 
 function choiceAllowed(count) {
@@ -99,7 +101,7 @@ async function readValidAnswer({ readLine, stdout, prompt, allowed, parse }) {
     const value = parse(raw);
     if (value !== INVALID) return value;
     const message = `Invalid answer "${raw}": ${allowed}.`;
-    stdout.write(`${message}\n`);
+    stdout.write(`${INVALID_MARKER}${message}\n`);
     if (attempt === MAX_ATTEMPTS) throw new InvalidAnswerError(message);
   }
   throw new InvalidAnswerError(`Invalid answer: ${allowed}.`);
@@ -147,7 +149,7 @@ export function createPrompter({
     const value = await readValidAnswer({
       readLine,
       stdout,
-      prompt: numberedPrompt(question, options),
+      prompt: numberedPrompt(question, options, choiceAllowed(options.length)),
       allowed: choiceAllowed(options.length),
       parse: (raw) => parseChoice(raw, options.length),
     });
@@ -158,7 +160,7 @@ export function createPrompter({
     return readValidAnswer({
       readLine,
       stdout,
-      prompt: numberedPrompt(question, ["yes", "no"]),
+      prompt: numberedPrompt(question, ["yes", "no"], CONFIRM_ALLOWED),
       allowed: CONFIRM_ALLOWED,
       parse: parseConfirmation,
     });
@@ -202,7 +204,7 @@ export function createPrompter({
     return readValidAnswer({
       readLine,
       stdout,
-      prompt: numberedPrompt("Available skills:", available),
+      prompt: numberedPrompt("Skills", available, SKILLS_HINT),
       allowed: `enter comma-separated numbers from 1 to ${available.length}, or a for all`,
       parse: (raw) => parseSkills(raw, available),
     });

@@ -182,7 +182,7 @@ test("the third invalid answer throws InvalidAnswerError with exit 2", async (t)
   });
   assert.deepEqual(pending, []);
   assert.equal(output().match(/Invalid answer/g)?.length, MAX_ATTEMPTS);
-  assert.equal(output().match(/Choose a command\./g)?.length, MAX_ATTEMPTS);
+  assert.equal(output().match(/Choose a command \(enter a number from 1 to 8\):/g)?.length, MAX_ATTEMPTS);
 });
 
 test("no prompt method silently returns a default on empty input", async (t) => {
@@ -277,4 +277,33 @@ test("sandbox setup commands print the environment lines to set first", async (t
   assert.match(output(), /\$env:CLAUDE_CONFIG_DIR = 'C:\/tmp\/skills-sandbox-deadbeef\/claude'/);
   assert.match(output(), /export DEMO_STATE_DIR='C:\/tmp\/skills-sandbox-deadbeef\/demo-state'/);
   assert.ok(output().indexOf("PowerShell:") < output().indexOf("  run:"));
+});
+
+for (const [kind, ask, expected] of [
+  ["choose", (prompter) => prompter.choose("Pick one.", ["one", "two", "three"]), "Pick one (enter a number from 1 to 3):\n"],
+  ["confirm", (prompter) => prompter.confirm("Continue?"), "Continue? (enter 1, 2, y, yes, n, or no):\n"],
+  ["selectCommand", (prompter) => prompter.selectCommand(), "Choose a command (enter a number from 1 to 8):\n"],
+  [
+    "selectSkills",
+    (prompter) => prompter.selectSkills(["alpha", "beta"]),
+    "Skills (numbers separated by commas, or a for all):\n",
+  ],
+]) {
+  test(`item 18 ${kind} states the allowed answers before the first answer`, async (t) => {
+    const { stdin, stdout, prompter } = makePrompter(t, { staleInputWindowMs: 0 });
+    const output = capture(stdout);
+    const pending = queueAnswers(stdin, stdout, ["1"]);
+    await ask(prompter);
+    assert.deepEqual(pending, []);
+    assert.ok(output().includes(expected), output());
+    assert.doesNotMatch(output(), /Invalid answer/);
+  });
+}
+
+test("item 15 invalid answers start with a non-colour error marker", async (t) => {
+  const { stdin, stdout, prompter } = makePrompter(t, { staleInputWindowMs: 0 });
+  const output = capture(stdout);
+  queueAnswers(stdin, stdout, ["9", "1"]);
+  await prompter.choose("Pick.", ["one", "two"]);
+  assert.match(output(), /^! Invalid answer "9": enter a number from 1 to 2\.$/m);
 });

@@ -59,13 +59,13 @@ test("item 10 the numbered fallback ends after Status and Check with their own e
   const { box, run } = await fixture(t);
   const status = await run([], { answers: ["1"] });
   assert.equal(status.exit, 0, status.stderr);
-  assert.equal(status.stdout.match(/Choose a command\./g)?.length, 1);
+  assert.equal(status.stdout.match(/Choose a command \(enter a number from 1 to \d\):/g)?.length, 1);
 
   assert.equal((await run(["install", "--all", "--apply"])).exit, 0);
   replaceSource(box, { alpha: { version: "v1.1.0", files: { "a.txt": "new" } } });
   const check = await run(["--source", box.repo], { answers: ["2"] });
   assert.equal(check.exit, 1, check.stderr);
-  assert.equal(check.stdout.match(/Choose a command\./g)?.length, 1);
+  assert.equal(check.stdout.match(/Choose a command \(enter a number from 1 to \d\):/g)?.length, 1);
 });
 
 test("item 10 the numbered fallback exits with the error code instead of returning to the menu", async (t) => {
@@ -73,7 +73,7 @@ test("item 10 the numbered fallback exits with the error code instead of returni
   const result = await run([], { answers: ["7"] });
   assert.equal(result.exit, 2, result.stderr);
   assert.match(result.stderr, /configure requires an installed skill\./);
-  assert.equal(result.stdout.match(/Choose a command\./g)?.length, 1);
+  assert.equal(result.stdout.match(/Choose a command \(enter a number from 1 to \d\):/g)?.length, 1);
 });
 
 test("item 10 non-interactive and JSON commands never show a menu and keep their exit codes", async (t) => {
@@ -98,7 +98,7 @@ test("an invalid menu answer is rejected and asked again", async (t) => {
   const result = await run([], { answers: ["9", "1"] });
   assert.equal(result.exit, 0, result.stderr);
   assert.match(result.stdout, /Invalid answer "9": enter a number from 1 to 8\./);
-  assert.equal(result.stdout.match(/Choose a command\./g)?.length, 2);
+  assert.equal(result.stdout.match(/Choose a command \(enter a number from 1 to \d\):/g)?.length, 2);
   assert.match(result.stdout, /Target:/);
 });
 

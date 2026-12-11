@@ -12,6 +12,7 @@ export const KEY = Object.freeze({
   QUIT: "quit",
   INTERRUPT: "interrupt",
   DETAIL: "detail",
+  HELP: "help",
 });
 
 const KEY_BY_CHUNK = new Map([
@@ -36,6 +37,7 @@ const KEY_BY_CHUNK = new Map([
   ["Q", KEY.QUIT],
   ["d", KEY.DETAIL],
   ["D", KEY.DETAIL],
+  ["?", KEY.HELP],
   ["\x03", KEY.INTERRUPT],
 ]);
 

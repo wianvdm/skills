@@ -268,3 +268,19 @@ test("closing an active prompt resolves an interrupt", async (t) => {
   assert.deepEqual(await result, { type: "interrupt" });
   assertRestored(fixture);
 });
+
+test("item 16 ? shows the help frame and any key, even an unmapped one, redraws the screen", async (t) => {
+  const fixture = makeTerminal(t);
+  const { stdin, stdout, terminal } = fixture;
+  const result = terminal.prompt(SCREEN, HEADER);
+  await delay(SETTLE_WAIT_MS);
+  stdin.write("?");
+  await delay(SETTLE_WAIT_MS);
+  assert.match(stdout.text.split(CLEAR_SCREEN).at(-1), /Help[\s\S]*Keys[\s\S]*up\/down/);
+  stdin.write("x");
+  await delay(SETTLE_WAIT_MS);
+  assert.doesNotMatch(stdout.text.split(CLEAR_SCREEN).at(-1), /Help/);
+  stdin.write("\r");
+  assert.deepEqual(await result, { type: "submit", value: "status" });
+  assertRestored(fixture);
+});

@@ -45,7 +45,7 @@ test("select frame snapshot includes header, focused detail, and footer", () => 
     "> Alpha",
     "    First skill.",
     "  Beta",
-    "up/down move · enter continue · esc back · q quit",
+    "up/down move · enter continue · esc back · ? help · q quit",
   ]);
 });
 
@@ -70,7 +70,7 @@ test("checkbox frame snapshot includes toggles and an error hint", () => {
     "    Will be updated.",
     "  [ ] Beta",
     "! Select at least one skill.",
-    "up/down · space · a · enter · esc back · q quit",
+    "up/down · space · a · enter · esc back · ? help · q quit",
   ]);
 });
 
@@ -89,7 +89,7 @@ test("review frame snapshots switch between summary and detail", () => {
     "Check the changes.",
     "alpha: update",
     "2 files kept",
-    "d detail · enter continue · esc back · q quit",
+    "d detail · enter continue · esc back · ? help · q quit",
   ]);
   assert.deepEqual(frame(screen, reduce(initialState(screen), KEY.DETAIL)).slice(4, -1), [
     "replace alpha/SKILL.md",
@@ -110,7 +110,7 @@ test("confirm and notice frame snapshots use their own key hints", () => {
     "Confirm apply",
     "Apply these changes?",
     "2 files will change.",
-    "y yes · n no · esc back · q quit",
+    "y yes · n no · esc back · ? help · q quit",
   ]);
   const notice = { kind: "notice", title: "Complete", lines: ["Installed 2 skills."], back: false };
   assert.deepEqual(frame(notice), [
@@ -118,7 +118,7 @@ test("confirm and notice frame snapshots use their own key hints", () => {
     "target C:/tmp/skills · source abc123",
     "Complete",
     "Installed 2 skills.",
-    "enter continue · q quit",
+    "enter continue · ? help · q quit",
   ]);
 });
 
@@ -189,7 +189,7 @@ test("option windows scroll around the cursor", () => {
     "  Option 8",
     "> Option 9",
     "  Option 10",
-    "up/down move · enter continue · esc back · q quit",
+    "up/down move · enter continue · esc back · ? help · q quit",
   ]);
 });
 
@@ -285,7 +285,7 @@ test("setup payload overflow keeps the selected option and footer visible", () =
     "payload 9",
     "payload 10",
     "> Recheck",
-    "up/down move · enter continue · q quit",
+    "up/down move · enter continue · ? help · q quit",
   ]);
 });
 
@@ -504,7 +504,7 @@ test("item 12 picker aligns a header over every column and counts the selection"
     "  [x] council            v1.0.0   not installed         install",
     "  [ ] loop               v1.0.0   not installed         install",
     "  [ ] wian-skills-setup  v1.0.0   not installed by this tool",
-    "up/down move · space toggle · a all/none · enter continue · esc back · q quit",
+    "up/down · space · a all/none · enter continue · esc back · ? help · q quit",
   ]);
 });
 
@@ -570,21 +570,23 @@ test("item 13 the footer sits on the last row with the error on the row above", 
   const lines = pinnedFrame(screen, errored, { rows: 14 });
   assert.equal(lines.length, 14);
   assert.equal(lines.at(-2), "! Pick one.");
-  assert.equal(lines.at(-1), "up/down move · enter continue · esc back · q quit");
+  assert.equal(lines.at(-1), "up/down move · enter continue · esc back · ? help · q quit");
   assert.equal(lines[7], "");
   const quiet = pinnedFrame(screen, initialState(screen), { rows: 14 });
   assert.equal(quiet.length, 14);
-  assert.equal(quiet.at(-1), "up/down move · enter continue · esc back · q quit");
+  assert.equal(quiet.at(-1), "up/down move · enter continue · esc back · ? help · q quit");
 });
 
 test("item 13 at 60 columns the footer drops verbs but keeps esc and q", () => {
   const screen = pickerScreen();
-  const wide = frame(screen, initialState(screen), { columns: 80, rows: 16 }).at(-1);
-  assert.equal(wide, "up/down move · space toggle · a all/none · enter continue · esc back · q quit");
+  const wide = frame(screen, initialState(screen), { columns: 100, rows: 16 }).at(-1);
+  assert.equal(wide, "up/down move · space toggle · a all/none · enter continue · esc back · ? help · q quit");
+  const eighty = frame(screen, initialState(screen), { columns: 80, rows: 16 }).at(-1);
+  assert.equal(eighty, "up/down · space · a all/none · enter continue · esc back · ? help · q quit");
   const narrow = frame(screen, initialState(screen), { columns: 60, rows: 16 }).at(-1);
   assert.ok(visibleWidth(narrow) <= 60, narrow);
   assert.ok(!narrow.includes("..."), narrow);
-  assert.match(narrow, /esc back · q quit$/);
+  assert.match(narrow, /esc back · \? help · q quit$/);
   assert.match(narrow, /^up\/down · space · a · enter · /);
 });
 
@@ -596,4 +598,19 @@ test("item 13 the header middle-elides a long target and keeps the source whole"
   assert.match(lines[1], /^target C:\\Users\\.*\.\.\..*\.claude\\skills · source f97179e\*$/);
   const roomy = frame(plainScreen(), initialState(plainScreen()), { header: longHeader, columns: 120 });
   assert.equal(roomy[1], `target ${LONG_TARGET} · source f97179e*`);
+});
+
+test("item 16 the help notice shows the keys and glossary whole at 80x24 and fits 60x12", () => {
+  const screen = plainScreen();
+  const help = reduce(initialState(screen), KEY.HELP);
+  const roomy = frame(help.screen, help, { columns: 80, rows: 24 });
+  const text = roomy.join("\n");
+  for (const term of ["Keys", "Words", "esc       go back", "on disk, not tracked", "yours, never overwritten"]) {
+    assert.ok(text.includes(term), term);
+  }
+  assert.equal(roomy.at(-1), "up/down scroll · any other key goes back");
+  const cramped = frame(help.screen, help, { columns: 60, rows: 12 });
+  assert.ok(cramped.length <= 12, cramped.join("\n"));
+  for (const line of cramped) assert.ok(visibleWidth(line) <= 60, line);
+  assert.match(cramped.at(-1), /any other key goes back$/);
 });

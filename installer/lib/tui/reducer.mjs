@@ -1,10 +1,35 @@
 import { KEY } from "./keys.mjs";
 
 const CHECKBOX_EMPTY_ERROR = "! Select at least one skill.";
-const BACK_DISABLED_ERROR = "Back is not available on this screen.";
-const CONFIRM_ERROR = "Press y to confirm or n to decline.";
+const BACK_DISABLED_ERROR = "! Back is not available on this screen.";
+const CONFIRM_ERROR = "! Press y to confirm or n to decline.";
 const APPLY_CONFIRM_ERROR = "! Press y to apply or n to cancel.";
 const SCROLL_SCREENS = new Set(["review", "confirm", "notice"]);
+const HELP_SCREEN = Object.freeze({
+  kind: "notice",
+  title: "Help",
+  back: false,
+  footer: "up/down scroll · any other key goes back",
+  lines: [
+    { text: "Keys", tone: "heading" },
+    "  up/down   move",
+    "  space     select or clear the focused row",
+    "  a         select all or none",
+    "  enter     continue",
+    "  esc       go back",
+    "  d         plan detail or summary",
+    "  y / n     confirm or decline",
+    "  ?         open this help",
+    "  q         quit",
+    "",
+    { text: "Words", tone: "heading" },
+    "  on disk, not tracked: this tool did not install it",
+    "  take over: install over it, saving your copy first",
+    "  saved copy: a backup kept until you delete it",
+    "  update skipped: your edits stay, the update waits",
+    "  yours, never overwritten: files this tool leaves alone",
+  ],
+});
 
 function outcome(state, value) {
   return { ...state, error: null, outcome: value };
@@ -97,6 +122,12 @@ function submit(state) {
   return state;
 }
 
+function reduceHelp(state, key) {
+  if (key === KEY.UP) return move(state, -1);
+  if (key === KEY.DOWN) return move(state, 1);
+  return state.previous;
+}
+
 export function initialState(screen) {
   const options = screen.options ?? [];
   const initial = options.findIndex((option) => option.value === screen.initial);
@@ -116,6 +147,8 @@ export function initialState(screen) {
 export function reduce(state, key) {
   if (state.outcome) return state;
   if (key === KEY.INTERRUPT) return outcome(state, { type: "interrupt" });
+  if (state.previous) return reduceHelp(state, key);
+  if (key === KEY.HELP) return { ...initialState(HELP_SCREEN), previous: state };
   if (key === KEY.QUIT) return outcome(state, { type: "quit" });
   if (key === KEY.BACK) {
     if (state.screen.back === false) return error(state, BACK_DISABLED_ERROR);

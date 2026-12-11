@@ -26,6 +26,7 @@ test("every supported key decodes from strings and buffers", () => {
     ["Q", KEY.QUIT],
     ["d", KEY.DETAIL],
     ["D", KEY.DETAIL],
+    ["?", KEY.HELP],
     ["\x03", KEY.INTERRUPT],
   ]);
   for (const [chunk, key] of mappings) assert.equal(decodeChunk(chunk), key);

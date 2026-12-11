@@ -50,3 +50,13 @@ test("TUI support checks raw mode, TTY streams, TERM, and dimensions", () => {
   assert.equal(tuiSupported({ ...base, stdout: { ...base.stdout, columns: MIN_COLUMNS - 1 } }), false);
   assert.equal(tuiSupported({ ...base, stdout: { ...base.stdout, rows: MIN_ROWS - 1 } }), false);
 });
+
+test("item 15 FORCE_COLOR never makes a terminal TUI-capable", () => {
+  const base = {
+    env: { FORCE_COLOR: "1" },
+    stdin: { isTTY: true, setRawMode() {} },
+    stdout: { isTTY: false, columns: MIN_COLUMNS, rows: MIN_ROWS },
+  };
+  assert.equal(tuiSupported(base), false);
+  assert.equal(tuiSupported({ ...base, env: { FORCE_COLOR: "1", TERM: "dumb" }, stdout: { ...base.stdout, isTTY: true } }), false);
+});

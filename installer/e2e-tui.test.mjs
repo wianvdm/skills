@@ -878,7 +878,7 @@ test("apply and JSON on a TTY never enter the alternate screen", async (t) => {
 test("a narrow terminal uses the numbered prompter without raw mode", async (t) => {
   const { box, run } = await fixture(t);
   const result = await drive(run, ["install"], [
-    { text: "Available skills:", key: "a\n" },
+    { text: "Skills (numbers separated by commas, or a for all):", key: "a\n" },
     { text: "Apply this plan?", key: "yes\n" },
   ], { columns: 50 });
   assert.equal(result.exit, 0, result.stderr);
@@ -887,6 +887,47 @@ test("a narrow terminal uses the numbered prompter without raw mode", async (t) 
   assert.doesNotMatch(result.output, /\x1b\[\?25l/);
   assert.doesNotMatch(result.output, /\x1b\[\?1049[hl]/);
   assert.equal(read(box.target, "alpha/a.txt"), "a");
+});
+
+for (const [label, args, env] of [
+  ["--no-tui", ["--no-tui", "install"], undefined],
+  ["SKILLS_NO_TUI=1", ["install"], { SKILLS_NO_TUI: "1" }],
+]) {
+  test(`item 15 ${label} selects the numbered prompter on a capable terminal`, async (t) => {
+    const { box, run } = await fixture(t);
+    const result = await drive(run, args, [
+      { text: "Skills (numbers separated by commas, or a for all):", key: "a\n" },
+      { text: "Apply this plan? (enter 1, 2, y, yes, n, or no):", key: "yes\n" },
+    ], env ? { env: { ...box.env, ...env } } : {});
+    assert.equal(result.exit, 0, result.stderr);
+    assert.match(result.output, /  1\) alpha/);
+    assert.doesNotMatch(result.output, /\x1b\[\?(1049|25)[hl]/);
+  });
+}
+
+test("item 15 FORCE_COLOR does not turn on the alternate screen without a TTY", async (t) => {
+  const { box, run } = await fixture(t);
+  const stdout = new FakeOutput();
+  stdout.isTTY = false;
+  let output = "";
+  stdout.on("data", (chunk) => { output += chunk.toString("utf8"); });
+  const stdin = new FakeInput();
+  const result = await run(["status"], { stdin, stdout, env: { ...box.env, FORCE_COLOR: "1" } });
+  assert.equal(result.exit, 0, output);
+  assert.doesNotMatch(output, /\x1b\[\?1049h/);
+  assert.deepEqual(stdin.rawModes, []);
+});
+
+test("item 16 ? opens the help screen on the skill picker and any key returns to it", async (t) => {
+  const { run } = await fixture(t);
+  const result = await drive(run, ["install"], [
+    { text: "On this machine", key: "?" },
+    { text: "yours, never overwritten", key: "x" },
+    { text: "[ ] alpha", key: "q" },
+  ]);
+  assert.equal(result.exit, INTERRUPTED_EXIT, result.stderr);
+  assert.match(stripAnsi(result.output), /Help\nKeys[\s\S]*Words/);
+  assertRestored(result);
 });
 
 test("sandbox is hidden from the menu inside a sandbox and the header shows its id", async (t) => {

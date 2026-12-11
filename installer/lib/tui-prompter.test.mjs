@@ -887,3 +887,18 @@ test("item 13 the Configure and Restore pickers carry their own step name, not D
   await press(stdin, "\r");
   assert.equal(await snapshot, "alpha/1");
 });
+
+test("item 16 ? opens help over the skill picker and esc returns with the selection kept", async (t) => {
+  const { stdin, prompter, text } = fixture(t);
+  const selected = prompter.selectSkills([
+    { name: "alpha", version: "v1", state: "absent", action: "install", hints: [] },
+    { name: "beta", version: "v1", state: "absent", action: "install", hints: [] },
+  ]);
+  await press(stdin, " ");
+  await press(stdin, "?");
+  await press(stdin, "\x1b");
+  assert.match(text(), /Help[\s\S]*Keys[\s\S]*saved copy/);
+  assert.match(lastFrame(text), /\[x\] alpha/);
+  await press(stdin, "\r");
+  assert.deepEqual(await selected, { all: false, names: ["alpha"] });
+});

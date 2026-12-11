@@ -4,7 +4,7 @@ import { setImmediate as yieldImmediate } from "node:timers/promises";
 import { renderPlan, renderResult, renderStatus } from "./output.mjs";
 import { sandboxSetupLines } from "./sandbox.mjs";
 import { currentShellCommands, wrapCommand } from "./shell-command.mjs";
-import { COMMAND_OPTIONS } from "./tui-prompter.mjs";
+import { COMMAND_OPTIONS, setupOptions, setupQuestion } from "./tui-prompter.mjs";
 
 const DEFAULT_STALE_INPUT_WINDOW_MS = 40;
 const CONFIRM_ALLOWED = "enter 1, 2, y, yes, n, or no";
@@ -168,10 +168,7 @@ export function createPrompter({
 
   async function ask(payload) {
     printPayload(stdout, payload, env);
-    if (payload.kind === "undo") {
-      return choose(`${payload.skill}/${payload.step.id}: external setup still needs undo.`, ["recheck", "leave", "cancel"]);
-    }
-    return choose(`${payload.skill}/${payload.step.id}: external setup is ${payload.state}.`, ["recheck", "skip", "decline"]);
+    return choose(setupQuestion(payload), setupOptions(payload.kind === "undo"));
   }
 
   async function selectCommand() {

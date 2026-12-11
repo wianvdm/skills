@@ -229,7 +229,7 @@ function selectedCountLine(state, width) {
 }
 
 function promptLine(state, columns) {
-  if (state.screen.kind !== "checkbox") return { text: state.screen.prompt, tone: null };
+  if (state.screen.kind !== "checkbox") return { text: state.screen.prompt, tone: state.screen.promptTone ?? null };
   return selectedCountLine(state, columns - 1);
 }
 
@@ -354,10 +354,6 @@ export function visibleWidth(text) {
   return width;
 }
 
-function hiddenLines(count) {
-  return { text: `… ${count} more lines`, tone: "dim" };
-}
-
 function clipExtraLines(deferred, payload, available) {
   const total = deferred.length + payload.length;
   if (total <= available) return { deferred, payload };
@@ -367,7 +363,7 @@ function clipExtraLines(deferred, payload, available) {
   const deferredCount = visibleCount - payloadCount;
   const visibleDeferred = deferred.slice(deferred.length - deferredCount);
   const visiblePayload = payload.slice(payload.length - payloadCount);
-  const marker = hiddenLines(total - visibleCount);
+  const marker = moreLine(total - visibleCount);
   if (deferredCount < deferred.length) {
     return { deferred: [marker, ...visibleDeferred], payload: visiblePayload };
   }

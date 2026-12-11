@@ -8,8 +8,92 @@ export const QUIT_MESSAGE = "Quit. Nothing was changed.";
 export const STOPPED_MESSAGE = "Stopped. Nothing is left half-written.";
 export const SKILL_LABEL = "Skills".slice(0, -1);
 
+export const STATE_WORDS = {
+  absent: "not installed",
+  unmanaged: "on disk, not tracked",
+  clean: "installed",
+  edited: "installed, you edited it",
+  held: "update skipped, your changes kept",
+  missing: "installed, files missing",
+  incomplete: "install unfinished",
+  invalid: "source invalid",
+  retired: "no longer offered",
+  linked: "linked folder",
+};
+export const ACTION_LABELS = { adopt: "take over", hold: "update skipped", none: "leave" };
+export const KEPT_COPY_NOTE = "kept until you delete it";
+export const NEW_VERSION_WAITING = "new version waiting";
+export const YOURS_NOTE = "yours, never overwritten";
+export const EXTRA_NOTE = "not part of the skill, left alone";
+const RESULT_WORDS = { held: "update skipped (your changes kept)", interrupted: "stopped" };
+const REASON_WORDS = new Map([
+  ["only managed skills can be removed", "only skills installed by this tool can be removed"],
+  ["folder missing; drop managed record entry", "folder missing · drop the install record entry"],
+  ["held; upstream unchanged", "update skipped (your changes kept) · no new version"],
+  ["install released files", "install the source files"],
+  ["left unmanaged", "left on disk, not tracked"],
+  ["repair from released files", "repair from the source files"],
+  ["adopt existing folder", "take over the existing folder"],
+  ["apply released files", "apply the source files"],
+  ["keep local files", "update skipped (your changes kept)"],
+  ["remove managed files", "remove the files this tool installed"],
+  ["snapshot already restored", "saved copy already restored"],
+  ["snapshot required", "saved copy required"],
+  ["snapshot not found", "saved copy not found"],
+  ["unknown skill or snapshot", "unknown skill or saved copy"],
+  ["snapshot", "before take over"],
+  ["adopt", "before take over"],
+  ["repair", "before repair"],
+  ["save-mine", "before update"],
+  ["override", "before the new version replaced them"],
+  ["pending resolved", "new version waiting, resolved"],
+  ["pending replacement", "new version waiting"],
+  ["remove user edits", "before remove"],
+  ["remove held", "before remove"],
+  ["restore", "before restore"],
+]);
+const QUESTION_WORDS = new Map([
+  ["Snapshot and adopt this skill?", "What should happen to your copy?"],
+  ["Local files conflict with upstream", "What should happen to your edited files?"],
+  ["Remove requires a managed skill", "Remove requires a skill installed by this tool"],
+  ["Convert the linked folder to a managed copy?", "Replace the linked folder with a copy installed by this tool?"],
+  ["Choose a snapshot", "Choose a saved copy"],
+  ["Leave external setup registered while removing managed files?", "Leave external setup registered while removing the files this tool installed?"],
+]);
+const SAVED_COPY_SOURCE_WORDS = { [SKILL_LABEL.toLowerCase()]: "your files", pending: `the ${NEW_VERSION_WAITING}` };
+const RESTORE_REASON = /^restore snapshot (.+)$/;
+
 export function plural(count) {
   return count === 1 ? "" : "s";
+}
+
+export function reasonText(reason) {
+  const restored = RESTORE_REASON.exec(reason);
+  if (restored) return `restore saved copy ${restored[1]}`;
+  return (REASON_WORDS.get(reason) ?? reason).replaceAll("; ", " · ");
+}
+
+export function questionText(question) {
+  return QUESTION_WORDS.get(question) ?? question;
+}
+
+export function resultWord(status) {
+  return RESULT_WORDS[status] ?? status;
+}
+
+export function savedCopyLine(snapshot) {
+  const source = SAVED_COPY_SOURCE_WORDS[snapshot.from] ?? snapshot.from;
+  const count = snapshot.files.length;
+  const kept = snapshot.pinned ? ` · ${KEPT_COPY_NOTE}` : "";
+  return `saved copy of ${source}: ${count} file${plural(count)}${kept} · ${reasonText(snapshot.reason)}`;
+}
+
+export function pendingFilesText(count) {
+  return `${NEW_VERSION_WAITING} (${count} file${plural(count)})`;
+}
+
+export function savedCopiesText(count) {
+  return `${count} old saved cop${count === 1 ? "y" : "ies"}`;
 }
 
 export function skippedSkillCount(result) {
@@ -20,12 +104,12 @@ export function helpText() {
   return `Usage: skills [command] [options]
 
 Commands:
-  status                  Show managed state and snapshots (non-interactive default)
+  status                  Show what is installed and your saved copies (non-interactive default)
   check                   Check installed skills against a remote or local source
-  update                  Update managed skills whose source version changed
-  install                 Add skills; managed skills are pointed to update
-  remove                  Remove managed files
-  restore                 Restore or prune snapshots
+  update                  Update installed skills whose source version changed
+  install                 Add skills; installed skills are pointed to update
+  remove                  Remove the files this tool installed
+  restore                 Put back a saved copy, or delete old saved copies
   configure <skill>       Copy a skill's preset example into its presets directory
   sandbox                 Create an isolated installer environment
 
@@ -51,27 +135,29 @@ Write commands:
 
 Install decisions:
   --on-conflict <value>   override, save-mine, or keep-mine
+                          (use the new version, save my copy then update, or skip this update)
   --adopt <value>         snapshot or leave
-  --clean-extras          Snapshot and remove unmanaged extras during adoption
-  --allow-downgrade       Allow an older released version
+                          (save my copy then install, or leave it as it is)
+  --clean-extras          Save a copy, then remove files that are not part of the skill when taking over
+  --allow-downgrade       Allow an older version
   --allow-major           Allow a major version increase
-  --convert-links         Replace a skill link, never its target, with managed files
+  --convert-links         Replace a skill link, never its target, with a copy installed by this tool
   --repair                Repair skills marked incomplete
 
 Other decisions:
   --even-if-busy          Continue when a busy probe reports activity
   --leave-setup           Leave external setup registered during remove
-  --snapshot <id>         Restore a snapshot id or skill/id
+  --snapshot <id>         Restore a saved copy by id or skill/id
   --allow-cross-version   Allow restore across skill versions
-  --prune                 Prune snapshots during restore
+  --prune                 Delete old saved copies during restore
   --older-than <days>     Retention age required by --prune
-  --include-pinned        Include pinned snapshots when pruning
+  --include-pinned        Also delete saved copies that are kept until you delete them
 
 Safety and source:
   --source <path>         Use a local checkout for check, update, install, or configure
   --remote <url>          Use this remote for check or update (default: GitHub main)
   --break-lock            Replace a held installer lock after reporting its holder
-  --set-aside-record      Move a corrupt record aside and adopt from disk
+  --set-aside-record      Move a corrupt record aside and take over from disk
   --allow-dirty-source    Allow a dirty source checkout
 
 General:
@@ -79,7 +165,7 @@ General:
   -h, --help              Show this help
   --version               Show the installer version
 
-Exit codes: 0 done, 1 work pending, 2 decision or flag required, 3 error, 130 interrupted.
+Exit codes: 0 done, 1 work left (skipped or waiting), 2 decision or flag required, 3 error, 130 stopped.
 `;
 }
 
@@ -133,30 +219,29 @@ export function sourceLine(source) {
 export function renderPlan(plan, { includeExit = true } = {}) {
   const lines = [`${plan.command} plan`, `Target: ${plan.target}`, sourceLine(plan.source), `Plan id: ${plan.fingerprint}`];
   if (plan.prune) {
-    lines.push(`Prune snapshots older than ${plan.prune.olderThanDays} days; pinned: ${plan.prune.includePinned ? "included" : "kept"}`);
-    for (const snapshot of plan.prune.candidates) lines.push(`  ${snapshot.skill}/${snapshot.id}; ${snapshot.created_at}`);
-    if (plan.prune.candidates.length === 0) lines.push("  No snapshots match.");
+    const kept = plan.prune.includePinned ? "including" : "not deleting";
+    lines.push(`Delete saved copies older than ${plan.prune.olderThanDays} days, ${kept} those kept until you delete them`);
+    for (const snapshot of plan.prune.candidates) lines.push(`  ${snapshot.skill}/${snapshot.id} · ${snapshot.created_at}`);
+    if (plan.prune.candidates.length === 0) lines.push("  No saved copies match.");
   }
-  if (!plan.prune && plan.skills.length === 0) lines.push("No skills selected.");
+  if (!plan.prune && plan.skills.length === 0) lines.push(plan.exit === 0 ? "Everything is up to date." : "No skills selected.");
   for (const skill of plan.skills) {
     const fromVersion = skill.version?.from ?? "none";
     const toVersion = skill.version?.to ?? "none";
-    lines.push(`\n${skill.name}: ${skill.action} (${skill.state}); ${skill.reason}`);
+    lines.push(`\n${skill.name}: ${ACTION_LABELS[skill.action] ?? skill.action} (${STATE_WORDS[skill.state] ?? skill.state}) · ${reasonText(skill.reason)}`);
     lines.push(`  version: ${fromVersion} -> ${toVersion} [${skill.version?.label ?? "same"}]`);
     for (const operation of skill.ops) {
       const destination = operation.to ? ` -> ${operation.to}` : "";
       lines.push(`  ${operation.op} ${operation.path}${destination}${operation.row ? ` (row ${operation.row})` : ""}`);
     }
-    for (const snapshot of skill.snapshots) {
-      lines.push(`  snapshot ${snapshot.from}: ${snapshot.files.length} files; ${snapshot.pinned ? "pinned" : "unpinned"}; ${snapshot.reason}`);
-    }
-    if (skill.pending?.delete) lines.push("  delete pending upstream copies");
-    if (skill.pending?.replace) lines.push(`  replace ${skill.pending.replace.length} pending upstream copies`);
+    for (const snapshot of skill.snapshots) lines.push(`  ${savedCopyLine(snapshot)}`);
+    if (skill.pending?.delete) lines.push(`  clear the ${NEW_VERSION_WAITING}`);
+    if (skill.pending?.replace) lines.push(`  ${pendingFilesText(skill.pending.replace.length)}`);
     if (skill.conflicts.length) lines.push(`  conflicts: ${skill.conflicts.join(", ")}`);
-    if (skill.extras.length) lines.push(`  extras: ${skill.extras.join(", ")}`);
-    if (skill.userOwned.length) lines.push(`  user-owned, untouched: ${skill.userOwned.join(", ")}`);
+    if (skill.extras.length) lines.push(`  ${EXTRA_NOTE}: ${skill.extras.join(", ")}`);
+    if (skill.userOwned.length) lines.push(`  ${YOURS_NOTE}: ${skill.userOwned.join(", ")}`);
     for (const notice of skill.notices) lines.push(`  notice: ${notice}`);
-    if (skill.needs) lines.push(`  decision: ${skill.needs.question} [${skill.needs.flag ?? "selection"}]`);
+    if (skill.needs) lines.push(`  decision: ${questionText(skill.needs.question)} [${skill.needs.flag ?? "selection"}]`);
   }
   if (includeExit) lines.push(`\nExit: ${plan.exit}`);
   return `${lines.join("\n")}\n`;
@@ -165,6 +250,12 @@ export function renderPlan(plan, { includeExit = true } = {}) {
 function resultCommandLines(label, command, columns) {
   if (!Number.isFinite(columns)) return [`  ${label}: ${command.text}`];
   return [`  ${label}:`, ...wrapCommand(command.text, { width: columns - 1, shell: command.shell })];
+}
+
+function setupStepLine(skill, step) {
+  if (step.status === "pending") return `${skill}: setup step to finish: ${step.id} · ${step.detail}`;
+  const status = step.status === "declined" ? "never ask again" : step.status;
+  return `${skill}: setup ${step.id}: ${status} · ${step.detail}`;
 }
 
 function setupResultLines(skill, setup, { columns, platform }) {
@@ -176,7 +267,7 @@ function setupResultLines(skill, setup, { columns, platform }) {
     if (!check.ok) lines.push(`${skill}: check ${check.id}: ${check.detail}`);
   }
   for (const step of setup.external ?? []) {
-    lines.push(`${skill}: setup ${step.id}: ${step.status}; ${step.detail}`);
+    lines.push(setupStepLine(skill, step));
     for (const command of currentShellCommands(step.commands ?? [], platform)) lines.push(...resultCommandLines("run", command, columns));
     for (const command of currentShellCommands(step.undo ?? [], platform)) lines.push(...resultCommandLines("undo", command, columns));
     for (const [name, value] of Object.entries(step.env ?? {})) lines.push(`  env: ${name}=${value}`);
@@ -216,7 +307,7 @@ export function renderResult(result, {
   if (!result) return "Cancelled. Nothing was changed.\n";
   const lines = [];
   for (const item of result.results ?? []) {
-    lines.push(`${item.name}: ${item.status}${resultVersion(item, plan)}${item.error ? `; ${item.error}` : ""}`);
+    lines.push(`${item.name}: ${resultWord(item.status)}${resultVersion(item, plan)}${item.error ? ` · ${item.error}` : ""}`);
   }
   for (const [skill, setup] of Object.entries(result.setup ?? {})) {
     lines.push(...setupResultLines(skill, setup, { columns, platform }));
@@ -230,7 +321,7 @@ export function renderResult(result, {
   }
   if (next.length) lines.push("Next", ...restartFirst(next).map((notice, index) => `  ${index + 1}. ${notice}`));
   if (result.removed) {
-    for (const snapshot of result.removed) lines.push(`pruned ${snapshot.skill}/${snapshot.id}`);
+    for (const snapshot of result.removed) lines.push(`deleted saved copy ${snapshot.skill}/${snapshot.id}`);
   }
   if (lines.length === 0) lines.push("No changes applied.");
   if (includeExit) lines.push(skippedExit(result));
@@ -239,11 +330,11 @@ export function renderResult(result, {
 
 function statusFlags(skill) {
   return [
-    skill.held ? "held" : null,
+    skill.held ? "update skipped (your changes kept)" : null,
     skill.retired ? "retired" : null,
     skill.edited ? "edited" : null,
     skill.incomplete ? "incomplete" : null,
-    skill.pendingSetup.length ? `setup: ${skill.pendingSetup.join(", ")}` : null,
+    skill.pendingSetup.length ? `setup step to finish: ${skill.pendingSetup.join(", ")}` : null,
   ].filter(Boolean).join(", ");
 }
 
@@ -258,6 +349,7 @@ function statusTable(status, palette) {
   const rows = status.skills.map((skill) => ({
     name: skill.name,
     state: skill.state,
+    stateWord: STATE_WORDS[skill.state] ?? skill.state,
     installed: skill.version.installed ?? "none",
     source: skill.version.source ?? "none",
     flags: statusFlags(skill),
@@ -265,27 +357,27 @@ function statusTable(status, palette) {
   return renderTable({
     columns: [
       { key: "name", label: "Name" },
-      { key: "state", label: "State" },
+      { key: "stateWord", label: "State" },
       { key: "installed", label: "Installed" },
       { key: "source", label: "Source" },
       { key: "flags", label: "Flags" },
     ],
     rows,
     palette,
-    toneOf: (row, key) => key === "state" ? statusTone(row.state) : null,
+    toneOf: (row, key) => key === "stateWord" ? statusTone(row.state) : null,
   });
 }
 
 export function renderStatus(status, { env = process.env, stream = process.stdout } = {}) {
   const lines = [`Target: ${status.target}`, sourceLine(status.source), `Record: ${status.record.status}`];
   const palette = createPalette(colorEnabled({ env, stream }));
-  if (status.skills.length === 0) lines.push("No managed or source skills.");
+  if (status.skills.length === 0) lines.push("Nothing is installed by this tool and no skills are available.");
   else lines.push(...statusTable(status, palette));
   for (const skill of status.skills) {
     for (const snapshot of skill.snapshots) {
-      lines.push(`  snapshot ${snapshot.id}; ${snapshot.pinned ? "pinned" : "unpinned"}; ${snapshot.created_at}; ${snapshot.bytes} bytes`);
+      lines.push(`  saved copy ${snapshot.id} · ${snapshot.created_at} · ${snapshot.bytes} bytes${snapshot.pinned ? ` · ${KEPT_COPY_NOTE}` : ""}`);
     }
   }
-  lines.push(`Snapshot disk use: ${status.snapshotBytes} bytes`);
+  lines.push(`Saved copies use ${status.snapshotBytes} bytes`);
   return `${lines.join("\n")}\n`;
 }

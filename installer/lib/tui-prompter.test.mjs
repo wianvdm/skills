@@ -239,8 +239,8 @@ test("review detail lists conflicts, version, and splits keep into unchanged, yo
   assert.match(frame, /conflicts: a\.txt/);
   assert.match(frame, /create SKILL\.md/);
   assert.match(frame, /unchanged 1 file\b/);
-  assert.match(frame, /yours presets\/mine\.md/);
-  assert.match(frame, /extra extra\.txt/);
+  assert.match(frame, /yours, never overwritten: presets\/mine\.md/);
+  assert.match(frame, /not part of the skill, left alone: extra\.txt/);
   assert.doesNotMatch(frame, /keep /);
 });
 
@@ -253,7 +253,7 @@ test("review detail lists a path once when it is both extra and yours", async (t
   await reviewed;
   const frame = lastFrame(text);
   assert.equal(frame.split("extra.txt").length - 1, 1);
-  assert.match(frame, /yours presets\/mine\.md/);
+  assert.match(frame, /yours, never overwritten: presets\/mine\.md/);
 });
 
 test("enter alone does not confirm and n declines", async (t) => {
@@ -263,7 +263,7 @@ test("enter alone does not confirm and n declines", async (t) => {
   confirmed.finally(() => { settled = true; });
   await press(stdin, "\r");
   assert.equal(settled, false);
-  assert.match(text(), /Press y to confirm or n to decline/);
+  assert.match(text(), /Press y to confirm or n to cancel/);
   await press(stdin, "n");
   assert.equal(await confirmed, false);
 });
@@ -276,7 +276,7 @@ test("MUST 7 apply confirm names command, target, plan rows, and explicit keys",
   const frame = text().split("\x1b[H\x1b[2J").at(-1);
   assert.match(frame, /Install · step 4 of 4 · Confirm/);
   assert.match(frame, /Apply this plan to C:\/tmp\/skills\?/);
-  assert.match(frame, /install\s+alpha\s+1 new file; 1 file replaced/);
+  assert.match(frame, /install\s+alpha\s+1 new file · 1 file replaced/);
   assert.match(frame, /y\s+Apply now/);
   assert.match(frame, /n\s+Cancel, change nothing/);
   assert.match(frame, /esc\s+Back to the plan/);
@@ -325,7 +325,7 @@ test("MUST 4 setup scrolls complete commands without ellipsis", async (t) => {
   assert.match(frame, /pgup\/pgdn scroll/);
   assert.match(frame, /I ran it, check again/);
   assert.match(frame, /Skip for now\n\s+asked again next run/);
-  assert.match(frame, /Never ask again\n\s+recorded; this step stays off/);
+  assert.match(frame, /Never ask again\n\s+recorded, this step stays off/);
   assert.doesNotMatch(frame, /(?:Run|Undo):[^\n]*\.\.\./);
   await press(stdin, "\x1b[B");
   await press(stdin, "\r");
@@ -480,7 +480,7 @@ test("sandbox is hidden inside a sandbox and status uses the aligned table", asy
     snapshotBytes: 0,
   });
   assert.match(text(), /Name\s+State\s+Installed\s+Source\s+Flags/);
-  assert.match(text(), /alpha\s+clean\s+v1\s+v1/);
+  assert.match(text(), /alpha\s+installed\s+v1\s+v1/);
 });
 
 test("apply progress accumulates and resets at the next prompt", async (t) => {
@@ -696,7 +696,7 @@ test("item 10 reviewStatus offers the menu, scrolls, and keeps the table for the
   assert.match(text(), /up\/down scroll · enter back to menu · \? help · q quit/);
   await press(stdin, "\r");
   assert.equal(await back, "continue");
-  assert.ok(prompter.summary().some((line) => line.includes("Snapshot disk use: 0 bytes")));
+  assert.ok(prompter.summary().some((line) => line.includes("Saved copies use 0 bytes")));
 
   const quit = prompter.reviewStatus(STATUS);
   await press(stdin, "q");
@@ -916,7 +916,7 @@ test("item 13 the Configure and Restore pickers carry their own step name, not D
   await press(stdin, "\r");
   assert.equal(await skill, "alpha");
   prompter.setContext({ command: "restore" });
-  const snapshot = prompter.choose("Choose a snapshot to restore.", ["alpha/1"], { initial: "alpha/1", stepName: "Snapshot" });
+  const snapshot = prompter.choose("Choose a saved copy to restore.", ["alpha/1"], { initial: "alpha/1", stepName: "Snapshot" });
   await delay(SETTLE_MS);
   assert.match(latestFrame(text), /Restore · step 2 of 4 · Snapshot\n[^\n]*\nSnapshot\n/);
   assert.doesNotMatch(latestFrame(text), /Decisions/);
@@ -946,4 +946,51 @@ test("decision footer offers help at 60 columns without dropping esc or q", asyn
   assert.match(text(), /esc back · \? help · q quit/);
   await press(stdin, "\r");
   await answer;
+});
+
+test("item 17 the plan legend lists only the symbols the plan uses and explains waiting", async (t) => {
+  const { stdin, stdout, prompter, text } = fixture(t);
+  stdout.columns = 100;
+  const reviewed = prompter.reviewPlan(plan());
+  await press(stdin, "\r");
+  await reviewed;
+  assert.match(lastFrame(text), /Files: \+ new · ~ replaced · waiting = new version waiting\n/);
+  assert.doesNotMatch(lastFrame(text), /- deleted|> renamed/);
+
+  const quiet = { ...plan().skills[0], ops: [], snapshots: [], pending: null };
+  const second = fixture(t);
+  const none = second.prompter.reviewPlan({ ...plan(), skills: [quiet] });
+  await press(second.stdin, "\r");
+  await none;
+  assert.doesNotMatch(lastFrame(second.text), /Files:|waiting =/);
+});
+
+test("item 17 plan detail headings use action labels and glossary words", async (t) => {
+  const { stdin, prompter, text } = fixture(t);
+  const adopting = { ...plan().skills[0], action: "adopt", state: "unmanaged", reason: "adopt existing folder", pending: { delete: true, replace: [{ path: "p.txt" }] } };
+  const reviewed = prompter.reviewPlan({ ...plan(), skills: [adopting] });
+  await press(stdin, "d");
+  await press(stdin, "\r");
+  await reviewed;
+  const frame = lastFrame(text);
+  assert.match(frame, /alpha: take over \(on disk, not tracked\) · take over the existing folder/);
+  assert.match(frame, /clear the new version waiting/);
+  assert.match(frame, /new version waiting: p\.txt/);
+  assert.match(frame, /saved copy of your files: 1 file · /);
+  assert.doesNotMatch(frame, /adopt|unmanaged|pending|upstream|snapshot/);
+});
+
+test("item 17 a prune review counts old saved copies and its confirm uses the warn tone", async (t) => {
+  const { stdin, prompter, text } = fixture(t, { NO_COLOR: "", FORCE_COLOR: "1" });
+  const prune = { command: "restore", skills: [], prune: { olderThanDays: 30, includePinned: false, candidates: [{ skill: "alpha", id: "1", created_at: "2026-01-01" }] } };
+  const reviewed = prompter.reviewPlan(prune);
+  await delay(SETTLE_MS);
+  assert.match(lastFrame(text), /Delete 1 old saved copy\n/);
+  await press(stdin, "\r");
+  await reviewed;
+  const confirmed = prompter.confirm("Delete 2 old saved copies?", { back: false, tone: "warn" });
+  await delay(SETTLE_MS);
+  assert.ok(lastFrame(text).includes("\x1b[33mDelete 2 old saved copies?\x1b[39m"), lastFrame(text));
+  await press(stdin, "y");
+  assert.equal(await confirmed, true);
 });

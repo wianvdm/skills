@@ -1,4 +1,7 @@
-import { renderResult, renderStatus, resultVersion, SKILL_LABEL } from "./output.mjs";
+import {
+  ACTION_LABELS, EXTRA_NOTE, NEW_VERSION_WAITING, reasonText, renderResult, renderStatus, resultVersion,
+  resultWord, savedCopiesText, savedCopyLine, SKILL_LABEL, STATE_WORDS, STOPPED_MESSAGE, YOURS_NOTE,
+} from "./output.mjs";
 import { sandboxSetupLines } from "./sandbox.mjs";
 import { currentShellCommands, wrapCommand } from "./shell-command.mjs";
 import { createPalette, MIN_COLUMNS, MIN_ROWS } from "./tui/color.mjs";
@@ -32,18 +35,6 @@ const SKILL_COLUMNS = [
   { key: "action", label: "If selected" },
 ];
 const COMMAND_COLUMNS = [{ key: "label", label: "Command" }, { key: "description", label: "Description" }];
-const STATE_WORDS = {
-  absent: "not installed",
-  unmanaged: "on disk, not tracked",
-  clean: "installed",
-  edited: "installed, you edited it",
-  held: "update skipped, your changes kept",
-  missing: "installed, files missing",
-  incomplete: "install unfinished",
-  invalid: "source invalid",
-  retired: "no longer offered",
-  linked: "linked folder",
-};
 
 const FLOW_STEPS = {
   install: { Skills: 1, Decide: 2, Plan: 3, Confirm: 4, total: 4 },
@@ -57,7 +48,7 @@ const INTERRUPTED_EXIT = 130;
 
 export class TuiInterruptError extends Error {
   constructor() {
-    super("Interrupted.");
+    super(STOPPED_MESSAGE);
     this.name = "TuiInterruptError";
     this.exit = INTERRUPTED_EXIT;
   }
@@ -145,7 +136,7 @@ function disabledSkillCells(skill) {
 }
 
 function skillOption(skill) {
-  const hints = Array.isArray(skill.hints) ? skill.hints.join("; ") : skill.hints;
+  const hints = Array.isArray(skill.hints) ? skill.hints.join(" · ") : skill.hints;
   return {
     value: skill.name,
     label: skill.name,
@@ -159,10 +150,10 @@ function skillOption(skill) {
 
 const CONFIRM_NOTE = "Nothing is written until you confirm.";
 const PLAIN_PALETTE = createPalette(false);
-const ACTION_LABELS = { adopt: "take over", hold: "keep", none: "leave" };
-const FILE_COUNT_LEGEND = "Files: + new · ~ replaced · - deleted · > renamed";
+const FILE_COUNT_MEANINGS = [["create", "+ new"], ["replace", "~ replaced"], ["delete", "- deleted"], ["rename", "> renamed"]];
 const FILE_COUNT_STYLE = { separator: " · ", saved: "copy saved" };
 const COMPACT_FILE_COUNT_STYLE = { separator: ", ", saved: "saved" };
+const WAITING_LEGEND = `waiting = ${NEW_VERSION_WAITING}`;
 const SUMMARY_INDENT = 2;
 const PLAN_TABLE_COLUMNS = [
   { key: "name", label: SKILL_LABEL },
@@ -224,7 +215,7 @@ function fileTotals(plan) {
 }
 
 function planTotals(plan) {
-  if (plan.prune) return `Prune ${plan.prune.candidates.length} snapshot${plural(plan.prune.candidates.length)}`;
+  if (plan.prune) return `Delete ${savedCopiesText(plan.prune.candidates.length)}`;
   if (plan.skills.length === 0) return "No skills in this plan";
   return `${actionTotals(plan)} · ${fileTotals(plan)}`;
 }
@@ -244,6 +235,14 @@ function fileCountsText(skill, style) {
     pending && `${pending} waiting`,
   ].filter(Boolean);
   return parts.join(style.separator) || "no changes";
+}
+
+function fileCountLegend(plan) {
+  const counts = plan.skills.map(operationCounts);
+  const meanings = FILE_COUNT_MEANINGS.filter(([operation]) => counts.some((count) => count[operation] > 0)).map(([, meaning]) => meaning);
+  const files = meanings.length ? [`Files: ${meanings.join(" · ")}`] : [];
+  const waiting = plan.skills.some((skill) => pendingCount(skill) > 0) ? [WAITING_LEGEND] : [];
+  return [...files, ...waiting].join(" · ") || null;
 }
 
 function summaryTable(plan, style) {
@@ -270,34 +269,36 @@ function planSummary(plan, columns) {
     text: `  ${table[index + 1]}`,
     tone: ["hold", "skip"].includes(skill.action) ? "warn" : null,
   }));
-  return [{ text: `  ${table[0]}`, tone: "dim" }, ...rows, { text: `  ${FILE_COUNT_LEGEND}`, tone: "dim" }, "", CONFIRM_NOTE];
+  const legend = fileCountLegend(plan);
+  return [{ text: `  ${table[0]}`, tone: "dim" }, ...rows, ...(legend ? [{ text: `  ${legend}`, tone: "dim" }] : []), "", CONFIRM_NOTE];
 }
 
 function planDetail(plan) {
   const lines = [];
   for (const skill of plan.skills) {
-    lines.push({ text: `${skill.name}: ${skill.action} (${skill.state}); ${skill.reason}`, tone: "heading" });
+    const stateWord = STATE_WORDS[skill.state] ?? skill.state;
+    lines.push({ text: `${skill.name}: ${actionLabel(plan, skill)} (${stateWord}) · ${reasonText(skill.reason)}`, tone: "heading" });
     lines.push(`  version: ${skill.version?.from ?? "none"} -> ${skill.version?.to ?? "none"}`);
     if (skill.conflicts?.length) lines.push(`  conflicts: ${skill.conflicts.join(", ")}`);
     for (const operation of skill.ops) lines.push(`  ${operation.op} ${operation.path}${operation.to ? ` -> ${operation.to}` : ""}`);
-    for (const snapshot of skill.snapshots) lines.push(`  saved copy ${snapshot.from}: ${snapshot.files.length} files; ${snapshot.reason}`);
+    for (const snapshot of skill.snapshots) lines.push(`  ${savedCopyLine(snapshot)}`);
     const unchanged = unchangedCount(skill);
     if (unchanged) lines.push({ text: `  unchanged ${unchanged} file${plural(unchanged)}`, tone: "dim" });
-    for (const path of yoursPaths(skill)) lines.push({ text: `  yours ${path}`, tone: "dim" });
-    for (const path of skill.extras) lines.push({ text: `  extra ${path}`, tone: "dim" });
-    if (skill.pending?.delete) lines.push("  pending delete upstream copies");
-    for (const pending of skill.pending?.replace ?? []) lines.push(`  pending replace ${pending.path}`);
+    for (const path of yoursPaths(skill)) lines.push({ text: `  ${YOURS_NOTE}: ${path}`, tone: "dim" });
+    for (const path of skill.extras) lines.push({ text: `  ${EXTRA_NOTE}: ${path}`, tone: "dim" });
+    if (skill.pending?.delete) lines.push(`  clear the ${NEW_VERSION_WAITING}`);
+    for (const pending of skill.pending?.replace ?? []) lines.push(`  ${NEW_VERSION_WAITING}: ${pending.path}`);
     for (const notice of skill.notices) lines.push(`  notice ${notice}`);
   }
-  for (const candidate of plan.prune?.candidates ?? []) lines.push(`${candidate.skill}/${candidate.id}; ${candidate.created_at}`);
+  for (const candidate of plan.prune?.candidates ?? []) lines.push(`${candidate.skill}/${candidate.id} · ${candidate.created_at}`);
   return lines;
 }
 
 function resultLine(item, plan) {
-  const suffix = `${resultVersion(item, plan)}${item.error ? `; ${item.error}` : ""}`;
+  const suffix = `${resultVersion(item, plan)}${item.error ? ` · ${item.error}` : ""}`;
   if (item.status === "applied" && !item.error) return { text: `ok  ${item.name}  applied${suffix}`, tone: "ok" };
   if (item.status === "skipped") return { text: `skipped  ${item.name}${suffix}`, tone: "warn" };
-  return { text: `error  ${item.name}  ${item.status}${suffix}`, tone: "error" };
+  return { text: `error  ${item.name}  ${resultWord(item.status)}${suffix}`, tone: "error" };
 }
 
 function resultLines(result, plan, externalChanged) {
@@ -324,16 +325,22 @@ function fileCounts(skill) {
   if (deleted) counts.push(`${deleted} file${plural(deleted)} deleted`);
   if (renamed) counts.push(`${renamed} file${plural(renamed)} renamed`);
   if (skill.snapshots.length) counts.push("your copy saved");
-  return counts.join("; ") || "no file changes";
+  return counts.join(" · ") || "no file changes";
 }
 
 function confirmSkillLine(plan, skill) {
   const action = actionLabel(plan, skill);
-  const ownFiles = plan.command === "remove" ? "; your own files stay" : "";
+  const ownFiles = plan.command === "remove" ? " · your own files stay" : "";
   return `  ${action}    ${skill.name}    ${fileCounts(skill)}${ownFiles}`;
 }
 
-function setupOptions(undo) {
+export function setupQuestion(payload) {
+  const label = `${payload.skill}/${payload.step.id}`;
+  if (payload.kind === "undo") return `${label}: external setup still needs undo.`;
+  return `${label}: external setup is ${STATE_WORDS[payload.state] ?? payload.state}.`;
+}
+
+export function setupOptions(undo) {
   if (undo) return [
     { value: "recheck", label: "I ran it, check again" },
     { value: "leave", label: "Leave it registered" },
@@ -342,7 +349,7 @@ function setupOptions(undo) {
   return [
     { value: "recheck", label: "I ran it, check again" },
     { value: "skip", label: "Skip for now", consequence: "asked again next run" },
-    { value: "decline", label: "Never ask again", consequence: "recorded; this step stays off" },
+    { value: "decline", label: "Never ask again", consequence: "recorded, this step stays off" },
   ];
 }
 
@@ -495,7 +502,7 @@ export function createTuiPrompter({ stdin, stdout, env, signal, onInterrupt }) {
     return `Apply this plan to ${target}?`;
   }
 
-  function confirm(question, { back = true, plan = null } = {}) {
+  function confirm(question, { back = true, plan = null, tone = null } = {}) {
     const apply = Boolean(plan);
     const target = plan?.target ?? context.target;
     const lines = apply ? [
@@ -509,6 +516,7 @@ export function createTuiPrompter({ stdin, stdout, env, signal, onInterrupt }) {
       kind: "confirm",
       title: apply ? confirmTitle(plan, target) : "Confirm",
       prompt: apply ? undefined : question,
+      promptTone: tone,
       lines,
       apply,
       back,
@@ -519,9 +527,7 @@ export function createTuiPrompter({ stdin, stdout, env, signal, onInterrupt }) {
   async function ask(payload) {
     const lines = payloadLines(payload, stdout, env);
     const undo = payload.kind === "undo";
-    const question = undo
-      ? `${payload.skill}/${payload.step.id}: external setup still needs undo.`
-      : `${payload.skill}/${payload.step.id}: external setup is ${payload.state}.`;
+    const question = setupQuestion(payload);
     const options = setupOptions(undo);
     const stepName = `Setup · ${payload.setupIndex ?? 1} of ${payload.setupCount ?? 1} · ${payload.skill}/${payload.step.id}`;
     const header = activityHeader(stepName);

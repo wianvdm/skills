@@ -18,28 +18,28 @@ Use a flag only when the installer names that decision and the user explicitly c
 | Decision | Permitted answer and flag |
 |---|---|
 | Conflict: discard my local edits | `--on-conflict override` |
-| Conflict: hold this skill | `--on-conflict keep-mine` |
-| Conflict: pin a snapshot of my copy, then update | `--on-conflict save-mine` |
-| Adopt an unmanaged differing skill | `--adopt snapshot` |
+| Conflict: keep my files and skip this update | `--on-conflict keep-mine` |
+| Conflict: save my copy (kept until I delete it), then update | `--on-conflict save-mine` |
+| Take over a skill that is on disk, not tracked, and differs (save my copy first) | `--adopt snapshot` |
 | Allow a downgrade | `--allow-downgrade` |
 | Allow a major-version change | `--allow-major` |
 | Continue while a busy probe is active | `--even-if-busy` |
 | Convert a linked skill folder without touching its target | `--convert-links` |
-| Move extra files into the snapshot | `--clean-extras` |
-| Set aside a corrupt record and adopt | `--set-aside-record` |
+| Move files that are not part of the skill into the saved copy | `--clean-extras` |
+| Set aside a corrupt record and take over what is on disk | `--set-aside-record` |
 | Break a lock after reviewing its holder | `--break-lock` |
 | Leave external setup registered during remove | `--leave-setup` |
 | Restore across versions | `--allow-cross-version` |
 | Select a restore snapshot | `--snapshot <id>` |
 | Use a dirty source checkout | `--allow-dirty-source` |
 
-`override` requires its own question naming the loss of local edits and an explicit answer approving that loss, even when the user requested override initially. Do not disguise it as `save-mine`; that flag has different snapshot semantics and still requires its own answer.
+`override` requires its own question naming the loss of local edits and an explicit answer approving that loss, even when the user requested override initially. Do not disguise it as `save-mine`; that flag saves a copy instead and still requires its own answer.
 
 ## Exits and failures
 
 | Command or phase | Exit | Action |
 |---|---:|---|
-| `status` | 0 | Report installed versus source versions, edits, held skills, pending setup and snapshots. It never contacts the remote. |
+| `status` | 0 | Report installed versus source versions, edits, skipped updates, setup steps to finish and saved copies. It never contacts the remote. |
 | `check` | 0 | No skill updates; report any installer-version notice. An installer-only change still exits 0. |
 | `check` | 1 | Updates available; report them without applying. |
 | `check` | 3 | Remote unreachable; show the error and the installer's `--source <path>` fallback. |

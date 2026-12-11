@@ -278,7 +278,7 @@ test("setup payload overflow keeps the selected option and footer visible", () =
     "target C:/tmp/skills · source abc123",
     "Setup",
     "External setup is absent.",
-    "… 5 more lines",
+    "... 5 more",
     "payload 6",
     "payload 7",
     "payload 8",

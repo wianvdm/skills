@@ -229,7 +229,7 @@ test("interactive restore offers a snapshot picker", async (t) => {
 
   const result = await run(["restore", "--skill", "alpha"], { answers: ["1", "yes"] });
   assert.equal(result.exit, 0, result.stderr);
-  assert.match(result.stdout, /Choose a snapshot to restore/);
+  assert.match(result.stdout, /Choose a saved copy to restore/);
   assert.equal(read(box.target, "alpha/a.txt"), "one");
 });
 
@@ -244,7 +244,7 @@ test("interactive pruning confirms inclusion of pinned snapshots", async (t) => 
     answers: ["yes", "yes"],
   });
   assert.equal(result.exit, 0, result.stderr);
-  assert.match(result.stdout, /Delete old pinned snapshots as well/);
+  assert.match(result.stdout, /Also delete old saved copies/);
   assert.equal(fs.existsSync(path.join(box.stateDir, "snapshots", "alpha", saved.id)), false);
 });
 
@@ -424,7 +424,9 @@ test("an up-to-date skill with pending setup is rechecked without an apply confi
   const result = await run(["install", "--all"], { answers: ["2"] });
 
   assert.equal(result.exit, 1, result.stderr);
-  assert.match(result.stdout, /alpha\/register: external setup is absent/);
+  assert.match(result.stdout, /alpha\/register: external setup is not installed/);
+  assert.match(result.stdout, /  1\) I ran it, check again\n  2\) Skip for now - asked again next run\n  3\) Never ask again - recorded, this step stays off/);
+  assert.doesNotMatch(result.stdout, /recheck|decline/);
   assert.doesNotMatch(result.stdout, /Apply this plan\?/);
   assert.doesNotMatch(result.stdout, /Nothing to apply\./);
   assert.equal(fs.existsSync(path.join(box.target, "setup-probe.txt")), false);

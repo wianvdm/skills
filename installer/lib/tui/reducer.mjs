@@ -2,7 +2,7 @@ import { KEY } from "./keys.mjs";
 
 const CHECKBOX_EMPTY_ERROR = "! Select at least one skill.";
 const BACK_DISABLED_ERROR = "! Back is not available on this screen.";
-const CONFIRM_ERROR = "! Press y to confirm or n to decline.";
+const CONFIRM_ERROR = "! Press y to confirm or n to cancel.";
 const APPLY_CONFIRM_ERROR = "! Press y to apply or n to cancel.";
 const SCROLL_SCREENS = new Set(["review", "confirm", "notice"]);
 const HELP_SCREEN = Object.freeze({
@@ -19,7 +19,7 @@ const HELP_SCREEN = Object.freeze({
     "  enter     continue",
     "  esc       go back",
     "  d         plan detail or summary",
-    "  y / n     confirm or decline",
+    "  y / n     confirm or cancel",
     "  ?         open this help",
     "  q         quit",
     "",

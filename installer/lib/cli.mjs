@@ -25,8 +25,8 @@ import {
   changedNames, compareVersions, comparisonDocument, DEFAULT_REMOTE_URL, managedNames, sourceForUpdate,
 } from "./update.mjs";
 import {
-  helpText, plural, QUIT_MESSAGE, renderComparison, renderPlan, renderResult, renderStatus, renderVersions,
-  skippedSkillCount, STOPPED_MESSAGE, writeJson,
+  helpText, KEPT_COPY_NOTE, plural, questionText, QUIT_MESSAGE, reasonText, renderComparison, renderPlan, renderResult,
+  renderStatus, renderVersions, savedCopiesText, skippedSkillCount, STOPPED_MESSAGE, writeJson, YOURS_NOTE,
 } from "./output.mjs";
 import {
   RECONNECT_NOTICE, RESTART_NOTICE, resolveTarget,
@@ -318,7 +318,7 @@ async function loadWriteContext({ target, flags, interactive, prompter, reporter
   if (["newer", "unsupported-hash"].includes(recordRead.status)) throw new CliError(3, recordRead.error);
   if (recordRead.status === "corrupt") {
     let setAside = Boolean(flags.setAsideRecord);
-    if (!setAside && interactive) setAside = (await prompter.confirm(`Record is corrupt: ${recordRead.error}. Set it aside and adopt from disk?`, { back: false })) === true;
+    if (!setAside && interactive) setAside = (await prompter.confirm(`Record is corrupt: ${recordRead.error}. Set it aside and take over what is on disk?`, { back: false })) === true;
     if (!setAside) throw new CliError(2, `Record is corrupt: ${recordRead.error}. Use --set-aside-record to continue.`);
     const aside = setAsideRecord({ target: target.skillsDir, stateDir: target.stateDir });
     reporter.notice(`Corrupt record set aside: ${aside}`);
@@ -369,7 +369,7 @@ function skillAction(skill, command) {
   if (skill.state === "absent") return "install";
   if (skill.state === "unmanaged") return "you decide";
   if (skill.state === "retired") return "keep; remove separately";
-  if (skill.state === "held") return "resolve held files";
+  if (skill.state === "held") return "update skipped";
   if (skill.state === "invalid") return "skip invalid source";
   return "update";
 }
@@ -378,8 +378,8 @@ function skillHints(skill) {
   const setup = skill.source?.setup ?? skill.entry;
   const hints = [];
   if (skill.linkTarget) hints.push(`link target ${skill.linkTarget}`);
-  if (setup?.protected?.length) hints.push(`protected ${setup.protected.join(", ")}`);
-  if (setup?.keep?.length) hints.push(`kept ${setup.keep.join(", ")}`);
+  const yours = [...(setup?.protected ?? []), ...(setup?.keep ?? [])];
+  if (yours.length) hints.push(`${YOURS_NOTE}: ${yours.join(", ")}`);
   if (skill.source?.errors?.length) hints.push(...skill.source.errors);
   return hints;
 }
@@ -498,21 +498,21 @@ function decisionConsequence(flag, option, skill) {
   const version = skill.version.to ?? "the new version";
   const consequences = {
     snapshot: "Your copy is kept as a saved copy you can put back with Restore.",
-    leave: `Nothing changes. ${skill.name} stays untracked and gets no updates.`,
-    override: `The released ${version} files replace your edited files.`,
+    leave: `Nothing changes. ${skill.name} stays on disk, not tracked, and gets no updates.`,
+    override: `The new version (${version}) replaces your edited files.`,
     "save-mine": "Your copy is kept as a saved copy you can put back with Restore.",
     "keep-mine": "Nothing changes. Your edited files stay and this update is skipped.",
     skip: "Skip this skill and leave its files unchanged.",
-    "leave-setup": "Remove managed files but leave external setup registered.",
+    "leave-setup": "Remove the files this tool installed but leave external setup registered.",
   };
   if (consequences[option]) return consequences[option];
   const actions = {
-    "--allow-downgrade": "Allow the older released version for this skill.",
+    "--allow-downgrade": "Allow the older version for this skill.",
     "--allow-major": "Allow the major version increase for this skill.",
     "--even-if-busy": "Continue even though the busy probe reported activity.",
-    "--convert-links": "Replace only the link with managed files; keep its target.",
-    "--repair": "Repair this skill from released files after a snapshot.",
-    "--allow-cross-version": "Restore this snapshot across skill versions.",
+    "--convert-links": "Replace only the link with a copy installed by this tool; keep its target.",
+    "--repair": "Repair this skill from the source files after saving a copy.",
+    "--allow-cross-version": "Restore this saved copy across skill versions.",
   };
   return actions[flag] ?? "Apply this decision to the current plan.";
 }
@@ -520,7 +520,7 @@ function decisionConsequence(flag, option, skill) {
 function decisionQuestion(skill) {
   if (skill.needs.flag === "--adopt") return "What should happen to your copy?";
   if (skill.needs.flag === "--on-conflict") return "What should happen to your edited files?";
-  return skill.needs.question;
+  return questionText(skill.needs.question);
 }
 
 async function reportPhase({ reporter, prompter }, text, stepName) {
@@ -546,7 +546,7 @@ function blockedLines(plan) {
       "  To manage it, run Install and choose \"Save my copy, then install\".",
     ];
   }
-  const reason = skill?.needs?.question ?? skill?.reason ?? "The plan requires another decision";
+  const reason = skill?.needs ? questionText(skill.needs.question) : reasonText(skill?.reason ?? "The plan requires another decision");
   return [
     { text: `! ${reason}${reason.endsWith(".") ? "" : "."}`, tone: "error" },
     "",
@@ -560,7 +560,7 @@ function decisionLines(skill) {
   const lines = [];
   if (skill.needs.flag === "--adopt") {
     lines.push(`${skill.name} is already in your skills folder, but this installer did not put it there.`);
-    lines.push(`${files.length} file${plural(files.length)} differ${files.length === 1 ? "s" : ""} from the released ${version}:`);
+    lines.push(`${files.length} file${plural(files.length)} differ${files.length === 1 ? "s" : ""} from the new version (${version}):`);
   } else if (skill.needs.flag === "--on-conflict") {
     lines.push(`Your edited files conflict with the new version (${version}):`);
   }
@@ -864,10 +864,10 @@ function commandNotices({ command, env, results, plan }) {
 
 function validateCommandFlags({ command, flags, interactive }) {
   if (command !== "restore" && (flags.prune || flags.snapshot || flags.allowCrossVersion || flags.olderThan || flags.includePinned)) {
-    throw new CliError(2, "Snapshot and prune options require restore.");
+    throw new CliError(2, "Saved-copy options (--snapshot, --prune, --older-than, --include-pinned) require restore.");
   }
   if (command === "restore" && flags.prune && flags.snapshot) throw new CliError(2, "Use either --prune or --snapshot.");
-  if (command === "restore" && flags.prune && flags.planId) throw new CliError(2, "--plan-id does not apply to snapshot pruning.");
+  if (command === "restore" && flags.prune && flags.planId) throw new CliError(2, "--plan-id does not apply to deleting saved copies.");
   if (command === "restore" && !interactive && !flags.snapshot && !flags.prune) {
     throw new CliError(2, "restore requires --snapshot <id> in non-interactive mode.");
   }
@@ -886,8 +886,8 @@ async function runPrune({ context, flags, interactive, prompter, reporter }) {
     throw new CliError(2, "--prune requires a non-negative --older-than <days> value.");
   }
   if (flags.includePinned && interactive) {
-    const confirmed = await prompter.confirm("Delete old pinned snapshots as well?", { back: false });
-    if (confirmed !== true) throw new CliError(2, "Pinned snapshots were not pruned; confirmation is required.");
+    const confirmed = await prompter.confirm("Also delete old saved copies that are kept until you delete them?", { back: false });
+    if (confirmed !== true) throw new CliError(2, "Saved copies kept until you delete them were not deleted; confirmation is required.");
   }
   const cutoff = Date.now() - Number(flags.olderThan) * MILLISECONDS_PER_DAY;
   const candidates = listSnapshots(context.target.stateDir).filter((snapshot) => {
@@ -906,7 +906,7 @@ async function runPrune({ context, flags, interactive, prompter, reporter }) {
   if (interactive) {
     const reviewed = await prompter.reviewPlan(plan);
     if (reviewed === BACK) return BACK;
-    const confirmed = await prompter.confirm(`Prune ${candidates.length} snapshots?`, { back: false });
+    const confirmed = await prompter.confirm(`Delete ${savedCopiesText(candidates.length)}?`, { back: false, tone: "warn" });
     if (confirmed !== true) {
       if (reporter.json) reporter.plan(plan);
       else await prompter.showResult(null);
@@ -1061,9 +1061,9 @@ async function chooseInteractiveSnapshot({ flags, target, prompter, previous }) 
   const ids = snapshots.map((snapshot) => ({
     value: `${snapshot.skill}/${snapshot.id}`,
     label: `${snapshot.skill}/${snapshot.id}`,
-    consequence: `${snapshot.created_at}; ${snapshot.pinned ? "pinned" : "unpinned"}; ${snapshot.bytes} bytes`,
+    consequence: `${snapshot.created_at} · ${snapshot.bytes} bytes${snapshot.pinned ? ` · ${KEPT_COPY_NOTE}` : ""}`,
   }));
-  return prompter.choose("Choose a snapshot to restore.", ids, { initial: previous ?? ids[0].value, stepName: "Snapshot" });
+  return prompter.choose("Choose a saved copy to restore.", ids, { initial: previous ?? ids[0].value, stepName: "Snapshot" });
 }
 
 async function reportCommandResult({ interactive, reporter, prompter, plan, result, externalChanged = false }) {

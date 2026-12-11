@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { renderComparison, renderResult, renderVersions } from "./output.mjs";
+import { renderComparison, renderPlan, renderResult, renderStatus, renderVersions } from "./output.mjs";
 import { joinContinuation, renderCommand, tokenize } from "./shell-command.mjs";
 
 const COMMAND = "claude mcp add --scope user orchestrate -- node 'a path/mcp.mjs' --harness claude-code";
@@ -131,7 +131,7 @@ test("renderResult keeps non-TTY commands inline and unwrapped", () => {
   const result = structuredClone(RESULT);
   result.setup.alpha.external[0].undo = [{ shell: "posix", text: COMMAND }];
   assert.equal(renderResult(result, { columns: null, platform: "posix" }), [
-    "alpha: setup register: skipped; register fixture",
+    "alpha: setup register: skipped · register fixture",
     `  run: ${COMMAND}`,
     `  undo: ${COMMAND}`,
     "Exit: 1",
@@ -154,4 +154,69 @@ test("P1 Next lists the restart notice first without reordering result notices",
     "council: copy assets/preset.example.md to presets/<name>.md",
     "Restart Claude Code to load skill changes.",
   ]);
+});
+
+function planSkill(overrides) {
+  return {
+    name: "alpha", action: "adopt", state: "unmanaged", reason: "adopt existing folder",
+    version: { from: null, to: "v1.1.0", label: "same" }, ops: [], conflicts: [], extras: ["extra.txt"],
+    userOwned: ["presets/mine.md"], notices: [], needs: null,
+    snapshots: [{ from: "skill", files: ["a.txt"], pinned: true, reason: "snapshot" }],
+    pending: { delete: true, replace: [{ path: "a.txt" }, { path: "b.txt" }] },
+    ...overrides,
+  };
+}
+
+function planDocument(skills, overrides = {}) {
+  return { command: "install", target: "C:/skills", source: { commit: "abc" }, fingerprint: "f", skills, exit: 1, ...overrides };
+}
+
+test("renderPlan speaks the glossary and leaves internal values to --json", () => {
+  const output = renderPlan(planDocument([planSkill({
+    needs: { flag: "--adopt", question: "Snapshot and adopt this skill?", options: ["snapshot", "leave"] },
+  })]));
+  assert.match(output, /alpha: take over \(on disk, not tracked\) · take over the existing folder/);
+  assert.match(output, /saved copy of your files: 1 file · kept until you delete it · before take over/);
+  assert.match(output, /clear the new version waiting/);
+  assert.match(output, /new version waiting \(2 files\)/);
+  assert.match(output, /not part of the skill, left alone: extra\.txt/);
+  assert.match(output, /yours, never overwritten: presets\/mine\.md/);
+  assert.match(output, /decision: What should happen to your copy\? \[--adopt\]/);
+  assert.doesNotMatch(output, /unmanaged|snapshot|adopt this|upstream|user-owned|extras:|pending/i);
+});
+
+test("renderPlan names held skills, deleted saved copies and an up-to-date plan", () => {
+  const held = renderPlan(planDocument([planSkill({
+    action: "hold", state: "held", reason: "keep local files", snapshots: [], pending: null, extras: [], userOwned: [],
+  })]));
+  assert.match(held, /alpha: update skipped \(update skipped, your changes kept\) · update skipped \(your changes kept\)/);
+  const prune = renderPlan(planDocument([], { prune: { olderThanDays: 30, includePinned: false, candidates: [] } }));
+  assert.match(prune, /Delete saved copies older than 30 days, not deleting those kept until you delete them/);
+  assert.match(prune, /No saved copies match\./);
+  assert.match(renderPlan(planDocument([], { exit: 0 })), /Everything is up to date\./);
+  assert.match(renderPlan(planDocument([], { exit: 2 })), /No skills selected\./);
+  const deleted = renderResult({ results: [], removed: [{ skill: "alpha", id: "1" }], exit: 0 });
+  assert.match(deleted, /deleted saved copy alpha\/1/);
+});
+
+test("renderStatus names states, flags and saved copies in glossary words", () => {
+  const skill = {
+    name: "alpha", state: "unmanaged", held: true, retired: false, edited: false, incomplete: false,
+    pendingSetup: ["register"], version: { installed: null, source: "v1" },
+    snapshots: [{ id: "1", pinned: true, created_at: "2026-01-01T00:00:00Z", bytes: 5 }],
+  };
+  const output = renderStatus({
+    target: "C:/skills", source: { commit: "abc" }, record: { status: "ok" }, skills: [skill], snapshotBytes: 5,
+  }, { env: { NO_COLOR: "1" }, stream: { isTTY: false } });
+  assert.match(output, /alpha\s+on disk, not tracked\s+none\s+v1\s+update skipped \(your changes kept\), setup step to finish: register/);
+  assert.match(output, /saved copy 1 · 2026-01-01T00:00:00Z · 5 bytes · kept until you delete it/);
+  assert.match(output, /Saved copies use 5 bytes/);
+  assert.doesNotMatch(output, /unmanaged|snapshot|held/i);
+});
+
+test("renderResult names a pending setup step to finish and a declined one", () => {
+  const external = (status) => ({ setup: { alpha: { external: [{ id: "register", status, detail: "d", commands: [], undo: [], env: {} }] } }, exit: 1 });
+  assert.match(renderResult(external("pending"), { columns: null }), /alpha: setup step to finish: register · d/);
+  assert.match(renderResult(external("declined"), { columns: null }), /alpha: setup register: never ask again · d/);
+  assert.match(renderResult(external("skipped"), { columns: null }), /alpha: setup register: skipped · d/);
 });

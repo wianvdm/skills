@@ -27,7 +27,7 @@ function recordKey(record, name) {
 export function managedNames({ record, selection }) {
   const requested = requestedNames(selection) ?? Object.keys(record.skills);
   const missing = requested.filter((name) => recordKey(record, name) === null);
-  if (missing.length) throw new UpdateInputError(`Not managed in this target: ${missing.join(", ")}.`);
+  if (missing.length) throw new UpdateInputError(`Not installed by this tool in this target: ${missing.join(", ")}.`);
   return requested.map((name) => recordKey(record, name));
 }
 

@@ -47,7 +47,7 @@ Done and verified; everything was uncommitted until this PR.
 
 ## Open and next, in order
 
-1. Finish G3 for TUI council MUST 2, 5, 6 and 8, then item 17 and the Could items ([tui-council.md](tui-council.md)). MUST 1, 3, 4 and 7 plus item 20 landed in G1 `924cc14` and G2 `6c8ccff`; item 20 keeps one recorded decision per skill. SHOULD items 9-16 and 18 are implemented. The menu loop is decided: the TUI returns to the menu after menu-chosen Status, Check and recoverable errors with the last command's exit code; everything else keeps one command per run.
+1. Finish G3 for TUI council MUST 2, 5, 6 and 8, then the Could items ([tui-council.md](tui-council.md)). MUST 1, 3, 4 and 7 plus item 20 landed in G1 `924cc14` and G2 `6c8ccff`; item 20 keeps one recorded decision per skill. SHOULD items 9-18 are implemented; item 17 (vocabulary) applies the glossary to the TUI, numbered fallback and CLI output while `--json` keeps internal names. The menu loop is decided: the TUI returns to the menu after menu-chosen Status, Check and recoverable errors with the last command's exit code; everything else keeps one command per run.
 2. Re-capture the smoke-test gallery and have the user review it.
 3. Merge this PR; verify `check` and `update` live against GitHub main.
 4. README plus install, usage and preset guides.

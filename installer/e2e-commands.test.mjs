@@ -309,3 +309,31 @@ test("help lists every command and shared shortcut", (t) => {
   }
 });
 
+
+test("human status uses glossary words while --json keeps the internal state values", (t) => {
+  const box = fixture(t);
+  write(box.target, "beta/b.txt", "beta edited");
+  const human = run(box, ["status"]);
+  assert.equal(human.status, 0, human.stderr);
+  assert.match(human.stdout, /alpha\s+installed\s+v1\.0\.0/);
+  assert.match(human.stdout, /beta\s+installed, you edited it\s+v2\.0\.0/);
+  assert.match(human.stdout, /Saved copies use 0 bytes/);
+  assert.doesNotMatch(human.stdout, /\b(clean|snapshot|Snapshot)\b/);
+  const json = run(box, ["status", "--json"]).json();
+  assert.deepEqual(json.skills.map((skill) => [skill.name, skill.state]), [["alpha", "clean"], ["beta", "edited"]]);
+  assert.ok("snapshotBytes" in json && "snapshots" in json);
+  assert.ok(json.skills.every((skill) => "held" in skill && "pendingSetup" in skill));
+});
+
+test("an up-to-date update plan says everything is up to date and --json keeps its plan values", (t) => {
+  const box = fixture(t);
+  const human = run(box, ["update", "--source", box.repo]);
+  assert.equal(human.status, 0, human.stderr);
+  assert.match(human.stdout, /Everything is up to date\./);
+  const updatePlan = run(box, ["update", "--source", box.repo, "--json"]).json().plan;
+  assert.deepEqual([updatePlan.skills, updatePlan.exit], [[], 0]);
+  const installPlan = run(box, ["install", "--all", "--json"]).json().plan;
+  assert.deepEqual(installPlan.skills.map((skill) => [skill.action, skill.state, skill.reason]), [
+    ["none", "clean", "up to date"], ["none", "clean", "up to date"],
+  ]);
+});

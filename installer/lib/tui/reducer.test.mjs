@@ -143,7 +143,7 @@ test("confirm ignores enter for submission and requires explicit y or n", () => 
   const initial = initialState(screen);
   const enter = reduce(initial, KEY.ENTER);
   assert.equal(enter.outcome, null);
-  assert.equal(enter.error, "! Press y to confirm or n to decline.");
+  assert.equal(enter.error, "! Press y to confirm or n to cancel.");
   assert.deepEqual(reduce(enter, KEY.YES).outcome, { type: "submit", value: true });
   assert.deepEqual(reduce(initial, KEY.NO).outcome, { type: "submit", value: false });
 });

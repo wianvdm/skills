@@ -231,7 +231,7 @@ test("MUST 8 a completed external setup step requests MCP reconnect", async (t) 
   });
   const result = await drive(run, ["install"], [
     ...confirmInstall(),
-    { text: "external setup is absent", effect: () => registerSetupProbe(box), key: ENTER },
+    { text: "external setup is not installed", effect: () => registerSetupProbe(box), key: ENTER },
   ]);
   assert.equal(result.exit, 0, result.stderr);
   assert.match(result.output, /Reconnect Claude Code MCP clients after changing external setup\./);
@@ -403,7 +403,7 @@ test("escape on prune confirmation shows a hint and preserves snapshots", async 
   });
   const result = await drive(run, ["restore", "--prune", "--older-than", "0"], [
     { text: "Plan review", key: ENTER },
-    { text: "Prune 1 snapshots?", key: ESC },
+    { text: "Delete 1 old saved copy?", key: ESC },
     { text: "Back is not available on this screen.", key: "n" },
   ]);
   assert.equal(result.exit, 1, result.stderr);
@@ -434,7 +434,7 @@ test("escape from Decisions returns to Skills and displays option consequences",
   ]);
   assert.equal(result.exit, INTERRUPTED_EXIT, result.stderr);
   assert.match(result.output, /Your copy is kept as a saved copy you can put back with Restore/);
-  assert.match(result.output, /Nothing changes\. alpha stays untracked and gets no updates/);
+  assert.match(result.output, /Nothing changes\. alpha stays on disk, not tracked, and gets no updates/);
   assert.equal(read(box.target, "alpha/a.txt"), "mine");
   assert.equal(fs.existsSync(path.join(box.target, ".skills-install.json")), false);
   assert.equal(fs.existsSync(path.join(box.stateDir, "lock")), false);
@@ -574,7 +574,7 @@ test("MUST 1 adoption decisions explain files, labels, defaults, and every conse
   assert.match(result.output, /Save my copy, then install v1\.0\.0/);
   assert.match(result.output, /Your copy is kept as a saved copy you can put back with Restore\./);
   assert.match(result.output, /Leave it as it is[^\n]*\(default\)/);
-  assert.match(result.output, /Nothing changes\. alpha stays untracked and gets no updates\./);
+  assert.match(result.output, /Nothing changes\. alpha stays on disk, not tracked, and gets no updates\./);
   assertRestored(result);
 });
 
@@ -590,7 +590,7 @@ test("MUST 1 conflict decisions name the new version and show every consequence"
   assert.match(result.output, /Install · step 2 of 4 · Decide/);
   assert.match(result.output, /~ a\.txt/);
   assert.match(result.output, /Use the new version \(my changes are overwritten\)/);
-  assert.match(result.output, /released v1\.1\.0 files replace your edited files/);
+  assert.match(result.output, /The new version \(v1\.1\.0\) replaces your edited files/);
   assert.match(result.output, /Save my copy, then update/);
   assert.match(result.output, /Keep my files \(skip this update\)[^\n]*\(default\)/);
   assert.match(result.output, /Nothing changes\. Your edited files stay and this update is skipped\./);
@@ -755,10 +755,10 @@ test("the command menu is first and Status alone renders and summarizes the tabl
   assert.ok(menuIndex >= 0, result.output);
   assert.ok(tableIndex > menuIndex, result.output);
   assert.doesNotMatch(result.output.slice(0, menuIndex), /Target:|Name\s+State/);
-  assert.match(result.output.slice(tableIndex), /alpha\s+absent/);
+  assert.match(result.output.slice(tableIndex), /alpha\s+not installed/);
   assertRestored(result);
   const restoreIndex = result.output.lastIndexOf(RESTORE_TERMINAL);
-  assert.ok(result.output.indexOf("Snapshot disk use:", restoreIndex) > restoreIndex);
+  assert.ok(result.output.indexOf("Saved copies use", restoreIndex) > restoreIndex);
   assert.match(stripAnsi(result.output), /Exit: 0\n$/);
 });
 
@@ -1132,7 +1132,7 @@ test("item 11 escape from the Restore review returns to the snapshot picker with
   const result = await drive(run, ["restore"], [
     { text: "On this machine", key: "a" },
     { text: "[x] alpha", key: ENTER },
-    { text: "Choose a snapshot to restore.", key: DOWN },
+    { text: "Choose a saved copy to restore.", key: DOWN },
     { text: older, key: ENTER },
     { text: "Plan review", key: ESC },
     { text: older, key: "q" },
@@ -1147,7 +1147,7 @@ test("item 11 escape from the snapshot picker returns to the skill picker", asyn
   const result = await drive(run, ["restore"], [
     { text: "On this machine", key: "a" },
     { text: "[x] alpha", key: ENTER },
-    { text: "Choose a snapshot to restore.", key: ESC },
+    { text: "Choose a saved copy to restore.", key: ESC },
     { text: "On this machine", key: "q" },
   ]);
   assert.equal(result.exit, INTERRUPTED_EXIT, result.stderr);
@@ -1162,7 +1162,7 @@ test("item 11 a menu-chosen Restore starts from the snapshot picker again after 
     { text: "Choose a command.", key: ENTER },
     { text: "On this machine", key: "a" },
     { text: "[x] alpha", key: ENTER },
-    { text: "Choose a snapshot to restore.", key: DOWN },
+    { text: "Choose a saved copy to restore.", key: DOWN },
     { text: `> alpha/${ids[0]}`, key: ENTER },
     { text: "Plan review", key: ESC },
     { text: `> alpha/${ids[0]}`, key: ESC },
@@ -1185,7 +1185,7 @@ test("R1 a blocked Restore with --snapshot returns to the picker and asks for a 
     { text: "Restore · Cannot continue", key: ENTER },
     { text: "On this machine", key: "a" },
     { text: "[x] alpha", key: ENTER },
-    { text: "Choose a snapshot to restore.", key: "q" },
+    { text: "Choose a saved copy to restore.", key: "q" },
   ]);
   assert.equal(result.exit, INTERRUPTED_EXIT, result.stderr);
   assertRestored(result);

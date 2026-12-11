@@ -8,6 +8,8 @@ const LINE_MARKER = /^\s*(?:\d+\.\s+)?/;
 const PLAIN_PALETTE = createPalette(false);
 const CHECKBOX_PREFIX_WIDTH = 6;
 const SELECT_PREFIX_WIDTH = 2;
+const FOOTER_SEPARATOR = " · ";
+const FOOTER_KEEP_VERBS = new Set(["esc", "q"]);
 const CHECKBOX_MARK = { start: 2, end: 5, tone: "ok" };
 
 function characterWidth(character) {
@@ -97,7 +99,22 @@ function contentLine(line) {
   return { text: line.text, tone: line.tone ?? null, command: line.command === true, wrap: line.wrap === true };
 }
 
-function headerLines(header) {
+function elideMiddle(text, width) {
+  if (visibleWidth(text) <= width) return text;
+  if (width <= ELLIPSIS.length) return ELLIPSIS.slice(0, Math.max(0, width));
+  const kept = width - ELLIPSIS.length;
+  const tailLength = Math.ceil((kept * 2) / 3);
+  const characters = [...text];
+  return `${characters.slice(0, kept - tailLength).join("")}${ELLIPSIS}${characters.slice(characters.length - tailLength).join("")}`;
+}
+
+function targetLine(header, columns) {
+  const source = ` · source ${header.source}`;
+  const room = columns - "target ".length - visibleWidth(source);
+  return `target ${elideMiddle(header.target, Math.max(ELLIPSIS.length + 1, room))}${source}`;
+}
+
+function headerLines(header, columns) {
   if (!header) return [];
   const command = header.command ?? "skills installer";
   const activity = [command, header.stepName].filter(Boolean).join(" · ");
@@ -106,8 +123,31 @@ function headerLines(header) {
     : `${command} · step ${header.step} of ${header.steps} · ${header.stepName}`;
   return [
     { text: first, tone: "heading" },
-    { text: `target ${header.target} · source ${header.source}`, tone: "dim" },
+    { text: targetLine(header, columns), tone: "dim" },
   ];
+}
+
+function footerKey(item) {
+  return item.split(" ")[0];
+}
+
+function fitFooter(text, columns) {
+  if (visibleWidth(text) <= columns) return text;
+  const items = text.split(FOOTER_SEPARATOR);
+  const keysOnly = items.map((item) => FOOTER_KEEP_VERBS.has(footerKey(item)) ? item : footerKey(item));
+  const kept = [...keysOnly];
+  while (visibleWidth(kept.join(FOOTER_SEPARATOR)) > columns && kept.length > 2) kept.shift();
+  return kept.join(FOOTER_SEPARATOR);
+}
+
+function footerLine(state, scrollHint, columns) {
+  return { text: fitFooter(footerText(state, scrollHint), columns), tone: "dim" };
+}
+
+function pinFooter(upper, after, rows) {
+  const room = Math.max(0, rows - after.length);
+  const padding = Array.from({ length: Math.max(0, room - upper.length) }, () => ({ text: "", tone: null }));
+  return [...upper.slice(0, room), ...padding, ...after].slice(0, rows);
 }
 
 function footerText(state, scrollHint) {
@@ -397,12 +437,12 @@ function wrappedPayload(screen, columns) {
 }
 
 function scrollPayloadLayout({ header, state, deferredLines, columns, rows }) {
-  const heading = headerLines(header);
+  const heading = headerLines(header, columns);
   const title = titleLines(state, columns);
   const deferred = deferredLines.map(contentLine);
   const after = [];
   if (state.error) after.push({ text: state.error, tone: "error" });
-  after.push({ text: footerText(state, ""), tone: "dim" });
+  after.push(footerLine(state, "", columns));
   const fullBody = optionLines({ screen: state.screen, state, columns, available: rows });
   const availablePayload = Math.max(0, rows - heading.length - title.length - deferred.length - fullBody.length - after.length);
   return { heading, title, deferred, after, fullBody, availablePayload, payload: wrappedPayload(state.screen, columns) };
@@ -418,11 +458,10 @@ export function renderFrame({ header, state, deferredLines = [], columns, rows, 
   if (state.screen.scrollPayload) {
     const layout = scrollPayloadLayout({ header, state, deferredLines, columns, rows });
     const visiblePayload = payloadWindow(layout.payload, layout.availablePayload, state.payloadCursor);
-    return [
-      ...layout.heading, ...layout.deferred, ...layout.title, ...visiblePayload, ...layout.fullBody, ...layout.after,
-    ].slice(0, rows).map((line) => styledLine(line, columns, palette));
+    const upper = [...layout.heading, ...layout.deferred, ...layout.title, ...visiblePayload, ...layout.fullBody];
+    return pinFooter(upper, layout.after, rows).map((line) => styledLine(line, columns, palette));
   }
-  const heading = headerLines(header);
+  const heading = headerLines(header, columns);
   const title = titleLines(state, columns);
   const deferred = deferredLines.map(contentLine);
   const payload = state.screen.kind === "select" ? wrappedPayload(state.screen, columns) : [];
@@ -435,17 +474,16 @@ export function renderFrame({ header, state, deferredLines = [], columns, rows, 
   const extras = clipExtraLines(deferred, payload, Math.max(0, rows - fixedCount));
   const extraCount = extras.deferred.length + extras.payload.length;
   const available = Math.max(0, rows - heading.length - title.length - extraCount - afterCount);
-  const after = [...errorLines, { text: footerText(state, bodyLineCount > available ? SCROLL_HINT : ""), tone: "dim" }];
+  const after = [...errorLines, footerLine(state, bodyLineCount > available ? SCROLL_HINT : "", columns)];
   const body = hasOptions
     ? optionLines({ screen: state.screen, state, columns, available })
     : staticBody(state, available, columns);
-  return [
-    ...heading, ...extras.deferred, ...title, ...extras.payload, ...body, ...after,
-  ].slice(0, rows).map((line) => styledLine(line, columns, palette));
+  const upper = [...heading, ...extras.deferred, ...title, ...extras.payload, ...body];
+  return pinFooter(upper, after, rows).map((line) => styledLine(line, columns, palette));
 }
 
 export function renderOutput({ header, lines, columns, rows, palette }) {
-  const heading = headerLines(header);
+  const heading = headerLines(header, columns);
   const available = Math.max(0, rows - heading.length);
   const body = lines.map(contentLine)
     .flatMap((line) => line.wrap ? wrappedNoticeLine(line, columns) : [line])

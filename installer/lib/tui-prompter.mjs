@@ -19,6 +19,7 @@ export const COMMAND_OPTIONS = [
   { value: "configure", label: "Configure", description: "Create a preset from a skill's example" },
   { value: "sandbox", label: "Sandbox", description: "Try the installer in a throwaway folder" },
 ];
+const SHORT_SHA_LENGTH = 7;
 const NEEDS_INSTALLED = ["check", "update", "remove", "configure"];
 const NO_SAVED_COPIES = { short: "no saved copies", reason: "Restore needs a saved copy." };
 const NOTHING_INSTALLED = { short: "nothing installed", reason: "Install a skill first." };
@@ -65,6 +66,10 @@ function commandStateLine(counts) {
   const parts = [`${counts.available} available`, `${counts.installed} installed`];
   if (counts.untracked > 0) parts.push(`${counts.untracked} on disk, not tracked`);
   return parts.join(" · ");
+}
+
+function sourceLabel({ source, sourceDirty }) {
+  return `${source.slice(0, SHORT_SHA_LENGTH)}${sourceDirty ? "*" : ""}`;
 }
 
 function selectOption(option) {
@@ -317,7 +322,7 @@ function setupOptions(undo) {
 
 export function createTuiPrompter({ stdin, stdout, env, signal, onInterrupt }) {
   const terminal = createTerminal({ stdin, stdout, env, signal, onInterrupt });
-  let context = { target: "unknown", source: "unknown", sandboxId: null, command: null };
+  let context = { target: "unknown", source: "unknown", sourceDirty: false, sandboxId: null, command: null };
   let progressLines = [];
   let closed = false;
 
@@ -342,7 +347,7 @@ export function createTuiPrompter({ stdin, stdout, env, signal, onInterrupt }) {
       step: null,
       stepName,
       target: `${sandbox}${context.target}`,
-      source: context.source,
+      source: sourceLabel(context),
     };
   }
 
@@ -433,7 +438,7 @@ export function createTuiPrompter({ stdin, stdout, env, signal, onInterrupt }) {
   function choose(question, options, settings = {}) {
     return request({
       kind: "select",
-      title: settings.title ?? "Decisions",
+      title: settings.title ?? settings.stepName ?? "Decisions",
       prompt: question,
       lines: settings.lines,
       options: options.map(selectOption),

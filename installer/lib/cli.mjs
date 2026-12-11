@@ -345,6 +345,7 @@ async function loadWriteContext({ target, flags, interactive, prompter, reporter
   prompter?.setContext({
     target: target.skillsDir,
     source: source.commit ?? "unknown",
+    sourceDirty: source.dirty,
     sandboxId: env.SKILLS_SANDBOX_ID,
   });
   return {
@@ -1440,6 +1441,7 @@ export async function main(argv = process.argv.slice(2), options = {}) {
       prompter.setContext({
         target: target.skillsDir,
         source: source.commit ?? "unknown",
+        sourceDirty: source.dirty,
         sandboxId: env.SKILLS_SANDBOX_ID,
       });
     }

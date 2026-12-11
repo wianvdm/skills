@@ -852,3 +852,38 @@ test("item 14 the menu opens on Status and omits the state line before counts ar
   await press(stdin, "\r");
   assert.equal(await command, "status");
 });
+
+test("item 13 the header shows a short SHA and a star when the source is dirty", async (t) => {
+  const { stdin, prompter, text } = fixture(t);
+  prompter.setContext({ source: "f97179e3a1b2c3d4e5f60718293a4b5c6d7e8f90", sourceDirty: true });
+  const command = prompter.selectCommand();
+  await delay(SETTLE_MS);
+  assert.match(latestFrame(text), /source f97179e\*\n/);
+  assert.doesNotMatch(text(), /f97179e3a1b/);
+  await press(stdin, "\r");
+  await command;
+  prompter.setContext({ sourceDirty: false });
+  const clean = prompter.selectCommand();
+  await delay(SETTLE_MS);
+  assert.match(latestFrame(text), /source f97179e\n/);
+  await press(stdin, "\r");
+  await clean;
+});
+
+test("item 13 the Configure and Restore pickers carry their own step name, not Decisions", async (t) => {
+  const { stdin, prompter, text } = fixture(t);
+  prompter.setContext({ command: "configure" });
+  const skill = prompter.choose("Choose a skill to configure.", ["alpha"], { initial: "alpha", stepName: "Skill" });
+  await delay(SETTLE_MS);
+  assert.match(latestFrame(text), /Configure · step 1 of 2 · Skill\n[^\n]*\nSkill\nChoose a skill to configure\./);
+  assert.doesNotMatch(latestFrame(text), /Decisions/);
+  await press(stdin, "\r");
+  assert.equal(await skill, "alpha");
+  prompter.setContext({ command: "restore" });
+  const snapshot = prompter.choose("Choose a snapshot to restore.", ["alpha/1"], { initial: "alpha/1", stepName: "Snapshot" });
+  await delay(SETTLE_MS);
+  assert.match(latestFrame(text), /Restore · step 2 of 4 · Snapshot\n[^\n]*\nSnapshot\n/);
+  assert.doesNotMatch(latestFrame(text), /Decisions/);
+  await press(stdin, "\r");
+  assert.equal(await snapshot, "alpha/1");
+});

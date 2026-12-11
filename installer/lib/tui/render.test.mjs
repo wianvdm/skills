@@ -15,8 +15,16 @@ const header = {
   source: "abc123",
 };
 
-function frame(screen, state = initialState(screen), overrides = {}) {
+function pinnedFrame(screen, state = initialState(screen), overrides = {}) {
   return renderFrame({ header, state, columns: 60, rows: 12, palette, ...overrides });
+}
+
+function frame(screen, state = initialState(screen), overrides = {}) {
+  const lines = pinnedFrame(screen, state, overrides);
+  const afterCount = state.error ? 2 : 1;
+  const upper = lines.slice(0, lines.length - afterCount);
+  while (upper.at(-1) === "") upper.pop();
+  return [...upper, ...lines.slice(lines.length - afterCount)];
 }
 
 test("select frame snapshot includes header, focused detail, and footer", () => {
@@ -62,7 +70,7 @@ test("checkbox frame snapshot includes toggles and an error hint", () => {
     "    Will be updated.",
     "  [ ] Beta",
     "! Select at least one skill.",
-    "up/down move · space toggle · a all/none · enter continue...",
+    "up/down · space · a · enter · esc back · q quit",
   ]);
 });
 
@@ -543,4 +551,49 @@ test("item 14 a select screen lists a description beside every command without a
     "> Status   See what is installed",
     "  Restore  no saved copies",
   ]);
+});
+
+const LONG_TARGET = "C:\\Users\\Wian\\AppData\\Local\\Temp\\installer-e2e-88F0ZW\\home\\.claude\\skills";
+
+function plainScreen() {
+  return {
+    kind: "select",
+    title: "Command",
+    prompt: "Choose.",
+    options: [{ value: "a", label: "Alpha" }, { value: "b", label: "Beta" }],
+  };
+}
+
+test("item 13 the footer sits on the last row with the error on the row above", () => {
+  const screen = plainScreen();
+  const errored = { ...initialState(screen), error: "! Pick one." };
+  const lines = pinnedFrame(screen, errored, { rows: 14 });
+  assert.equal(lines.length, 14);
+  assert.equal(lines.at(-2), "! Pick one.");
+  assert.equal(lines.at(-1), "up/down move · enter continue · esc back · q quit");
+  assert.equal(lines[7], "");
+  const quiet = pinnedFrame(screen, initialState(screen), { rows: 14 });
+  assert.equal(quiet.length, 14);
+  assert.equal(quiet.at(-1), "up/down move · enter continue · esc back · q quit");
+});
+
+test("item 13 at 60 columns the footer drops verbs but keeps esc and q", () => {
+  const screen = pickerScreen();
+  const wide = frame(screen, initialState(screen), { columns: 80, rows: 16 }).at(-1);
+  assert.equal(wide, "up/down move · space toggle · a all/none · enter continue · esc back · q quit");
+  const narrow = frame(screen, initialState(screen), { columns: 60, rows: 16 }).at(-1);
+  assert.ok(visibleWidth(narrow) <= 60, narrow);
+  assert.ok(!narrow.includes("..."), narrow);
+  assert.match(narrow, /esc back · q quit$/);
+  assert.match(narrow, /^up\/down · space · a · enter · /);
+});
+
+test("item 13 the header middle-elides a long target and keeps the source whole", () => {
+  const longHeader = { command: "Install", step: 1, steps: 4, stepName: "Skills", target: LONG_TARGET, source: "f97179e*" };
+  const lines = frame(plainScreen(), initialState(plainScreen()), { header: longHeader, columns: 60 });
+  assert.equal(lines[0], "Install · step 1 of 4 · Skills");
+  assert.ok(visibleWidth(lines[1]) <= 60, lines[1]);
+  assert.match(lines[1], /^target C:\\Users\\.*\.\.\..*\.claude\\skills · source f97179e\*$/);
+  const roomy = frame(plainScreen(), initialState(plainScreen()), { header: longHeader, columns: 120 });
+  assert.equal(roomy[1], `target ${LONG_TARGET} · source f97179e*`);
 });

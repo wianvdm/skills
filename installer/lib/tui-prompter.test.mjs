@@ -483,6 +483,26 @@ test("sandbox is hidden inside a sandbox and status uses the aligned table", asy
   assert.match(text(), /alpha\s+installed\s+v1\s+v1/);
 });
 
+test("status keeps every colored table line inside a 60 column terminal", async (t) => {
+  const { stdout, prompter, text } = fixture(t, { NO_COLOR: "" });
+  stdout.columns = 60;
+  stdout.rows = 24;
+  const skill = (name) => ({
+    name, state: "unmanaged", version: { installed: null, source: "v1.0.0" }, held: false, retired: false, edited: false, incomplete: null, pendingSetup: [], snapshots: [],
+  });
+  await prompter.showStatus({
+    target: "C:/tmp/skills", source: { commit: "abc123" }, record: { status: "absent" }, skills: [skill("commit"), skill("wian-skills-setup")], snapshotBytes: 0,
+  });
+  const ansi = /\x1b\[[0-?]*[ -/]*[@-~]/g;
+  const lines = text().split("\x1b[H\x1b[2J").at(-1).split("\n").map((line) => line.replace(ansi, ""));
+  for (const line of lines) {
+    assert.ok(line.length <= 60, line);
+    assert.doesNotMatch(line, /\x1b/);
+  }
+  assert.ok(lines.some((line) => line.startsWith("commit ")));
+  assert.ok(lines.includes("Record: not installed"));
+});
+
 test("apply progress accumulates and resets at the next prompt", async (t) => {
   const { stdin, prompter, text } = fixture(t);
   await prompter.progress({ skill: "alpha", op: { op: "create", path: "one.txt" } });

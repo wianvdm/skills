@@ -1,6 +1,8 @@
 import { createPalette } from "./color.mjs";
 
 const ANSI_PATTERN = /\x1b\[[0-?]*[ -/]*[@-~]/g;
+const ANSI_SPLIT = /(\x1b\[[0-?]*[ -/]*[@-~])/;
+const ANSI_RESET = "\x1b[0m";
 const ELLIPSIS = "...";
 const COLUMN_GAP = "  ";
 const SCROLL_HINT = "up/down scroll · ";
@@ -35,16 +37,27 @@ function fitLine(text, columns) {
   if (columns <= 0) return "";
   if (visibleWidth(value) <= columns) return value;
   if (columns <= ELLIPSIS.length) return ELLIPSIS.slice(0, columns);
-  const limit = columns - ELLIPSIS.length;
+  return `${clipVisible(value, columns - ELLIPSIS.length)}${ELLIPSIS}`;
+}
+
+function clipVisible(value, limit) {
   let result = "";
   let width = 0;
-  for (const character of value) {
-    const nextWidth = characterWidth(character);
-    if (width + nextWidth > limit) break;
-    result += character;
-    width += nextWidth;
+  let styled = false;
+  for (const [index, part] of value.split(ANSI_SPLIT).entries()) {
+    if (index % 2 === 1) {
+      result += part;
+      styled = true;
+      continue;
+    }
+    for (const character of part) {
+      const nextWidth = characterWidth(character);
+      if (width + nextWidth > limit) return styled ? `${result}${ANSI_RESET}` : result;
+      result += character;
+      width += nextWidth;
+    }
   }
-  return `${result}${ELLIPSIS}`;
+  return result;
 }
 
 function splitWideToken(token, width) {

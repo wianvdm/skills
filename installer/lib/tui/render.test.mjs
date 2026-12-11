@@ -231,6 +231,28 @@ test("printed output keeps the header and last lines that fit", () => {
   ]);
 });
 
+test("printed output clips colored table rows at the terminal width without splitting escapes", () => {
+  const table = renderTable({
+    columns: [
+      { key: "name", label: "Name" },
+      { key: "state", label: "State" },
+      { key: "installed", label: "Installed" },
+      { key: "source", label: "Source" },
+      { key: "flags", label: "Flags" },
+    ],
+    rows: [{ name: "wian-skills-setup", state: "on disk, not tracked", installed: "none", source: "v1.0.2", flags: "update skipped (your changes kept)" }],
+    palette: createPalette(true),
+    toneOf: (row, key) => key === "state" ? "dim" : null,
+  });
+  const lines = renderOutput({ header: null, lines: table, columns: 60, rows: 12, palette });
+  for (const line of lines) {
+    assert.ok(visibleWidth(line) <= 60, line);
+    assert.doesNotMatch(stripAnsi(line), /\x1b/);
+  }
+  assert.match(stripAnsi(lines[0]), /^Name {15}State +Installed/);
+  assert.match(stripAnsi(lines[1]), /^wian-skills-setup {2}on disk, not tracked/);
+});
+
 test("select screens render setup payload lines inside the frame", () => {
   const screen = {
     kind: "select",

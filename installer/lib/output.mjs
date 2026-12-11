@@ -385,7 +385,7 @@ function statusTable(status, palette) {
 }
 
 export function renderStatus(status, { env = process.env, stream = process.stdout } = {}) {
-  const lines = [`Target: ${status.target}`, sourceLine(status.source), `Record: ${status.record.status}`];
+  const lines = [`Target: ${status.target}`, sourceLine(status.source), `Record: ${STATE_WORDS[status.record.status] ?? status.record.status}`];
   const palette = createPalette(colorEnabled({ env, stream }));
   if (status.skills.length === 0) lines.push("Nothing is installed by this tool and no skills are available.");
   else lines.push(...statusTable(status, palette));

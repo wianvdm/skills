@@ -2,6 +2,8 @@
 
 Dependency-free Node 22+ entry point for installing and maintaining the skills in this repository. Git is required for remote checks and updates.
 
+Guides: [Install](../docs/guides/install.md) · [Usage](../docs/guides/usage.md) · [Presets](../docs/guides/presets.md).
+
 ## First install
 
 Paste this one-line prompt into any agent:

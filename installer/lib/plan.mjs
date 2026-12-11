@@ -13,6 +13,7 @@ import { listSnapshots } from "./snapshot.mjs";
 import { findRecordKey, readRecord } from "./record.mjs";
 import { classifyVersion } from "./version.mjs";
 const DEFAULT_PROTECTED = ["presets/**"];
+const RESTORE_OCCUPIED_QUESTION = "Restore over the existing skill?";
 const SKILL_SNAPSHOT = "skills".slice(0, -1);
 const ROW = Object.freeze({
   UNCHANGED: 1,
@@ -156,9 +157,11 @@ function fingerprintedSkill(skill) {
     })),
     snapshots: skill.snapshots.map((snapshot) => ({
       from: snapshot.from, files: [...snapshot.files], pinned: snapshot.pinned, reason: snapshot.reason,
+      record: snapshot.record ?? null,
     })),
     pending: fingerprintedPending(skill.pending),
     record: skill.record,
+    restoreRecord: skill.restoreRecord ?? null,
     needs: skill.needs?.flag ?? null,
   };
 }
@@ -523,18 +526,19 @@ function markTypeSwapDescendants(ops, swapRoots, caseInsensitive) {
 function planRemoveSkill({ skill, scanSkill, entry, stateDir, caseInsensitive }) {
   const baseline = mapByFold(entry.files ?? {}, caseInsensitive);
   const disk = mapByFold(scanSkill.disk.files, caseInsensitive);
-  const changed = [];
   const deletedKeys = new Set();
   for (const [key, before] of baseline) {
     const current = disk.get(key);
     if (!current) continue;
     if (isUserOwned(current.rel, { setup: { protected: skill.protected, keep: skill.keep } })) continue;
-    if (current.hash !== before.hash) changed.push(current.rel);
     skill.ops.push(deleteOp(current.rel, current.hash, null));
     deletedKeys.add(key);
   }
-  if (changed.length) {
-    skill.snapshots.push({ from: SKILL_SNAPSHOT, files: changed.sort(), pinned: true, reason: "remove user edits" });
+  const removedFiles = snapshotFiles(scanSkill, { setup: { protected: skill.protected, keep: skill.keep } });
+  if (removedFiles.length) {
+    skill.snapshots.push({
+      from: SKILL_SNAPSHOT, files: removedFiles, pinned: true, reason: "remove", record: structuredClone(entry),
+    });
   }
   const pendingFiles = entry.held ? listPending(stateDir, skill.name) : [];
   if (entry.held) {
@@ -560,7 +564,8 @@ function planRemoveSkill({ skill, scanSkill, entry, stateDir, caseInsensitive })
 
 function planRestoreSkill(context) {
   const { item, scan, source, record, decisions, busy, target, caseInsensitive } = context;
-  const name = item.name;
+  const removedRecord = item.snapshot?.record ?? null;
+  const name = removedRecord ? item.snapshot.skill : item.name;
   const sourceSkill = findByName(source.skills ?? [], name);
   const entry = getEntry(record, name)?.value;
   let scanSkill = findByName(scan, name);
@@ -573,6 +578,28 @@ function planRestoreSkill(context) {
   }
   const crossVersion = Boolean(entry?.version && item.snapshot.version && entry.version !== item.snapshot.version);
   const options = decisionsFor(decisions, name);
+  const setup = removedRecord ? restoreSetup(null, removedRecord) : restoreSetup(sourceSkill, entry);
+  const disk = mapByFold(scanSkill.disk.files, caseInsensitive);
+  const saved = mapByFold(item.snapshot.files ?? {}, caseInsensitive);
+  const changed = Object.entries(scanSkill.disk.files)
+    .filter(([rel, hash]) => saved.get(foldKey(rel, caseInsensitive))?.hash !== hash)
+    .map(([rel]) => rel)
+    .filter((rel) => !isUserOwned(rel, { setup }))
+    .sort();
+  const occupied = removedRecord && (Boolean(entry) || changed.length > 0);
+  if (occupied) skill.conflicts = changed;
+  if (occupied && !options.onConflict) {
+    gate(skill, { exit: 2, flag: null, question: RESTORE_OCCUPIED_QUESTION, reason: "remove restore target exists" });
+    skill.needs = need({
+      flag: "--on-conflict", question: RESTORE_OCCUPIED_QUESTION,
+      options: ["override", "save-mine", "keep-mine"], defaultValue: "keep-mine",
+    });
+    return skill;
+  }
+  if (occupied && options.onConflict === "keep-mine") {
+    gate(skill, { exit: 1, flag: null, question: RESTORE_OCCUPIED_QUESTION, reason: "keep existing skill" });
+    return skill;
+  }
   if (crossVersion && !options.allowCrossVersion) {
     gate(skill, { exit: 2, flag: "--allow-cross-version", question: "Restore across skill versions?", reason: "cross-version restore" });
     return skill;
@@ -586,16 +613,17 @@ function planRestoreSkill(context) {
     return skill;
   }
 
-  const setup = restoreSetup(sourceSkill, entry);
-  const disk = mapByFold(scanSkill.disk.files, caseInsensitive);
-  const saved = mapByFold(item.snapshot.files ?? {}, caseInsensitive);
   const baseline = mapByFold(entry?.files ?? {}, caseInsensitive);
-  const changed = Object.entries(scanSkill.disk.files)
-    .filter(([rel, hash]) => saved.get(foldKey(rel, caseInsensitive))?.hash !== hash)
-    .map(([rel]) => rel)
-    .filter((rel) => !isUserOwned(rel, { setup }));
   if (changed.length) {
-    skill.snapshots.push({ from: SKILL_SNAPSHOT, files: changed.sort(), pinned: true, reason: "restore" });
+    const pinned = !(removedRecord && options.onConflict === "override");
+    skill.snapshots.push({ from: SKILL_SNAPSHOT, files: changed, pinned, reason: "restore" });
+  }
+  if (removedRecord && entry?.held) {
+    const pendingFiles = listPending(context.stateDir, name);
+    if (pendingFiles.length) {
+      skill.snapshots.push({ from: "pending", files: pendingFiles, pinned: false, reason: "restore held" });
+    }
+    skill.pending = { delete: true };
   }
   if (crossVersion) {
     for (const [key, current] of disk) {
@@ -618,8 +646,16 @@ function planRestoreSkill(context) {
   skill.record = "keep";
   skill.baseline = { ...(entry?.files ?? {}) };
   skill.held = entry?.held ?? null;
-  skill.exit = skill.ops.length || skill.snapshots.length ? 1 : 0;
-  if (!skill.ops.length && !skill.snapshots.length) {
+  if (removedRecord) {
+    skill.restoreRecord = restoredEntry(removedRecord);
+    skill.record = "set";
+    skill.baseline = { ...(removedRecord.files ?? {}) };
+    skill.held = null;
+    skill.keep = [...(removedRecord.keep ?? [])];
+    skill.protected = [...(removedRecord.protected ?? DEFAULT_PROTECTED)];
+  }
+  skill.exit = skill.ops.length || skill.snapshots.length || skill.record !== "keep" ? 1 : 0;
+  if (!skill.ops.length && !skill.snapshots.length && skill.record === "keep") {
     skill.action = "none";
     skill.reason = "snapshot already restored";
   }
@@ -649,6 +685,14 @@ function chooseRestoreSkills({ scan, snapshots, selection, snapshotId, record })
     if (!known.has(foldKey(item.name, true)) && !item.snapshot) item.reason = "unknown skill or snapshot";
   }
   return items;
+}
+
+function restoredEntry(removedRecord) {
+  return {
+    ...structuredClone(removedRecord),
+    held: null,
+    setup: { applied: {}, declined: structuredClone(removedRecord.setup?.declined ?? {}) },
+  };
 }
 
 function scanRestoreTarget({ name, target, entry, sourceSkill }) {

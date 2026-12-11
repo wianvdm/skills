@@ -23,7 +23,8 @@ test("createSnapshot copies requested files and resolves id collisions", (t) => 
   const fromDir = path.join(root, "source");
   sourceFiles(fromDir);
   const now = new Date("2026-04-05T06:07:08.009Z");
-  const first = createSnapshot({ stateDir, skill: "alpha", fromDir, files: ["SKILL.md", "nested/file.txt"], pinned: false, version: "v1.0.0", reason: "test", now });
+  const record = { version: "v1.0.0", source: { commit: "abc123", dirty: false }, files: { "SKILL.md": "hash" } };
+  const first = createSnapshot({ stateDir, skill: "alpha", fromDir, files: ["SKILL.md", "nested/file.txt"], pinned: false, version: "v1.0.0", reason: "test", record, now });
   const second = createSnapshot({ stateDir, skill: "alpha", fromDir, files: ["SKILL.md"], pinned: false, version: "v1.0.0", reason: "test", now });
   assert.equal(first.id, "20260405T060708009Z");
   assert.equal(second.id, "20260405T060708009Z-2");
@@ -31,6 +32,7 @@ test("createSnapshot copies requested files and resolves id collisions", (t) => 
   const meta = JSON.parse(readFileSync(path.join(first.dir, "meta.json"), "utf8"));
   assert.equal(meta.skill, "alpha");
   assert.equal(meta.pinned, false);
+  assert.deepEqual(meta.record, record);
   assert.deepEqual(Object.keys(meta.files), ["SKILL.md", "nested/file.txt"]);
   assert.equal(first.dir, path.join(stateDir, "snapshots", "alpha", first.id));
 });

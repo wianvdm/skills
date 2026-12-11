@@ -34,6 +34,7 @@ export function createSnapshot({
   pinned,
   version,
   reason,
+  record,
   now = new Date(),
   fs = {},
 }) {
@@ -53,6 +54,7 @@ export function createSnapshot({
     created_at: now.toISOString(),
     reason,
     files: hashes,
+    ...(record ? { record: structuredClone(record) } : {}),
   });
   return { id, dir };
 }

@@ -417,3 +417,20 @@ test("install of an explicitly selected invalid skill exits 2 and names --skill"
   const skill = result.json().plan.skills.find((entry) => entry.name === "alpha");
   assert.equal(skill.needs.flag, "--skill");
 });
+
+test("--on-conflict exits 2 on commands that do not resolve conflicts", (t) => {
+  const box = makeSandbox("installer-commands-on-conflict-");
+  t.after(box.cleanup);
+  copyInstaller(box.repo);
+  makeSourceRepo(box.repo, initialSkills());
+  git(box, ["init", "-b", "main"]);
+  git(box, ["config", "user.name", "Installer Test"]);
+  git(box, ["config", "user.email", "installer@example.test"]);
+  commit(box, "initial");
+
+  for (const command of ["status", "check", "remove", "configure"]) {
+    const result = run(box, [command, "--on-conflict", "override"]);
+    assert.equal(result.status, 2, command);
+    assert.match(result.stderr, /--on-conflict requires install, update, or restore/);
+  }
+});

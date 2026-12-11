@@ -444,6 +444,7 @@ function prepareSnapshots(skill, context) {
       pinned: snapshot.pinned,
       version: skill.version?.from ?? skill.version?.to ?? null,
       reason: snapshot.reason,
+      record: snapshot.record,
       now: context.now,
       fs: context.fs,
     });
@@ -646,6 +647,10 @@ function updatedRecord({skill, record, context}) {
       keep: [...skill.keep],
       held: skill.held ? structuredClone(skill.held) : null,
     };
+    return next;
+  }
+  if (skill.restoreRecord) {
+    next.skills[key] = structuredClone(skill.restoreRecord);
     return next;
   }
   next.skills[key] = {

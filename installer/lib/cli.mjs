@@ -36,6 +36,7 @@ const MINIMUM_NODE_MAJOR = 22;
 const SKILL_OPTION = "skills".slice(0, -1);
 const DEFAULT_INSTALLER_VERSION = "1.0.0";
 const NO_TUI_VALUES = ["1", "true"];
+const ON_CONFLICT_COMMANDS = ["install", "update", "restore"];
 const DECISION_ATTEMPTS_PER_SKILL = 5;
 const MILLISECONDS_PER_DAY = 24 * 60 * 60 * 1000;
 const INSTALLER_VERSION = readInstallerVersion();
@@ -206,7 +207,7 @@ function createReporter({ stdout, stderr, json, env }) {
     },
     plan(plan, result = null, { includePlan = true, externalChanged = false, configureHint } = {}) {
       if (json) {
-        writeJson(stdout, { ...(update ?? {}), plan, result });
+        writeJson(stdout, { ...(update ?? {}), plan: publicPlan(plan), result });
         return;
       }
       if (update) stdout.write(renderComparison(update));
@@ -482,9 +483,21 @@ function decisionKey(flag) {
   }[flag];
 }
 
-function decisionLabel(skill, option) {
+const RESTORE_LABELS = {
+  override: "Restore the saved copy (my files are replaced)",
+  "save-mine": "Save my copy, then restore",
+  "keep-mine": "Keep my copy (skip this restore)",
+};
+const RESTORE_CONSEQUENCES = {
+  override: "The saved copy replaces your files. Your current files are kept as an old saved copy until pruned.",
+  "save-mine": "Your current files are kept as a saved copy you can put back with Restore, then the saved copy is restored.",
+  "keep-mine": "Nothing changes. Your files stay and this restore is skipped.",
+  skip: "Skip this skill and leave its files unchanged.",
+};
+
+function decisionLabel(skill, option, command) {
   const version = skill.version.to ?? "the new version";
-  const labels = {
+  const labels = command === "restore" ? RESTORE_LABELS : {
     snapshot: `Save my copy, then install ${version}`,
     leave: "Leave it as it is",
     override: "Use the new version (my changes are overwritten)",
@@ -494,9 +507,10 @@ function decisionLabel(skill, option) {
   return labels[option] ?? option;
 }
 
-function decisionConsequence(flag, option, skill) {
+function decisionConsequence({ skill, option, command }) {
+  const flag = skill.needs.flag;
   const version = skill.version.to ?? "the new version";
-  const consequences = {
+  const consequences = command === "restore" ? RESTORE_CONSEQUENCES : {
     snapshot: "Your copy is kept as a saved copy you can put back with Restore.",
     leave: `Nothing changes. ${skill.name} stays on disk, not tracked, and gets no updates.`,
     override: `The new version (${version}) replaces your edited files.`,
@@ -517,8 +531,9 @@ function decisionConsequence(flag, option, skill) {
   return actions[flag] ?? "Apply this decision to the current plan.";
 }
 
-function decisionQuestion(skill) {
+function decisionQuestion(skill, command) {
   if (skill.needs.flag === "--adopt") return "What should happen to your copy?";
+  if (skill.needs.flag === "--on-conflict" && command === "restore") return "What should happen to your current files?";
   if (skill.needs.flag === "--on-conflict") return "What should happen to your edited files?";
   return questionText(skill.needs.question);
 }
@@ -554,13 +569,15 @@ function blockedLines(plan) {
   ];
 }
 
-function decisionLines(skill) {
+function decisionLines(skill, command) {
   const files = skill.conflicts ?? [];
   const version = skill.version.to ?? "the new version";
   const lines = [];
   if (skill.needs.flag === "--adopt") {
     lines.push(`${skill.name} is already in your skills folder, but this installer did not put it there.`);
     lines.push(`${files.length} file${plural(files.length)} differ${files.length === 1 ? "s" : ""} from the new version (${version}):`);
+  } else if (skill.needs.flag === "--on-conflict" && command === "restore") {
+    lines.push("Your files differ from the saved copy:");
   } else if (skill.needs.flag === "--on-conflict") {
     lines.push(`Your edited files conflict with the new version (${version}):`);
   }
@@ -577,12 +594,12 @@ function recordDecision({ skill, answer, currentDecisions }) {
 }
 
 async function recordInteractiveDecision({
-  skill, prompter, currentDecisions, position, total, remaining, preselected, preselectedRepeat,
+  skill, command, prompter, currentDecisions, position, total, remaining, preselected, preselectedRepeat,
 }) {
   const options = skill.needs.options.map((option) => ({
     value: option,
-    label: `${decisionLabel(skill, option)}${option === skill.needs.default ? " (default)" : ""}`,
-    consequence: decisionConsequence(skill.needs.flag, option, skill),
+    label: `${decisionLabel(skill, option, command)}${option === skill.needs.default ? " (default)" : ""}`,
+    consequence: decisionConsequence({ skill, option, command }),
   }));
   if (remaining > 0 && prompter.isTui) {
     options.push({
@@ -591,12 +608,12 @@ async function recordInteractiveDecision({
       repeat: true,
     });
   }
-  const question = decisionQuestion(skill);
+  const question = decisionQuestion(skill, command);
   const answer = await prompter.choose(prompter.isTui ? question : `${skill.name}: ${question}`, options, {
     initial: preselected ?? skill.needs.default,
     initialRepeat: preselectedRepeat,
     title: `Decision ${position} of ${total} · ${skill.name}`,
-    lines: decisionLines(skill),
+    lines: decisionLines(skill, command),
     repeatCount: remaining,
   });
   if (answer === BACK) return { back: true };
@@ -660,7 +677,7 @@ async function resolveInteractiveDecisions({ plan, prompter, rebuild, decisions,
     const repeated = repeatable ? pending.slice(1).filter((candidate) => candidate.needs.flag === skill.needs.flag) : [];
     const checkpoint = decisionCheckpoint(state);
     const outcome = await recordInteractiveDecision({
-      skill, prompter, currentDecisions: state.currentDecisions, preselected, preselectedRepeat,
+      skill, command: plan.command, prompter, currentDecisions: state.currentDecisions, preselected, preselectedRepeat,
       position: state.answered + 1, total: state.answered + pending.length, remaining: repeated.length,
     });
     preselected = undefined;
@@ -862,6 +879,12 @@ function commandNotices({ command, env, results, plan }) {
   return notices;
 }
 
+function rejectOnConflict({ command, flags }) {
+  if (flags.onConflict && !ON_CONFLICT_COMMANDS.includes(command)) {
+    throw new CliError(2, "--on-conflict requires install, update, or restore.");
+  }
+}
+
 function validateCommandFlags({ command, flags, interactive }) {
   if (command !== "restore" && (flags.prune || flags.snapshot || flags.allowCrossVersion || flags.olderThan || flags.includePinned)) {
     throw new CliError(2, "Saved-copy options (--snapshot, --prune, --older-than, --include-pinned) require restore.");
@@ -872,6 +895,7 @@ function validateCommandFlags({ command, flags, interactive }) {
     throw new CliError(2, "restore requires --snapshot <id> in non-interactive mode.");
   }
   if (command !== "remove" && flags.leaveSetup) throw new CliError(2, "--leave-setup requires remove.");
+  rejectOnConflict({ command, flags });
   if (!["install", "update"].includes(command) && flags.repair) throw new CliError(2, "--repair requires install or update.");
   if (!["check", "update"].includes(command) && flags.remote) throw new CliError(2, "--remote requires check or update.");
   if (!["check", "update", "install", "configure"].includes(command) && flags.source) {
@@ -897,7 +921,7 @@ async function runPrune({ context, flags, interactive, prompter, reporter }) {
     command: "restore", target: context.target.skillsDir,
     source: { commit: context.source.commit, dirty: context.source.dirty },
     fingerprint: "prune", skills: [], exit: candidates.length ? 1 : 0,
-    prune: { olderThanDays: Number(flags.olderThan), includePinned: Boolean(flags.includePinned), candidates },
+    prune: { olderThanDays: Number(flags.olderThan), includePinned: Boolean(flags.includePinned), candidates: candidates.map(publicSnapshot) },
   };
   if (!interactive && !flags.apply) {
     reporter.plan(plan);
@@ -918,14 +942,24 @@ async function runPrune({ context, flags, interactive, prompter, reporter }) {
     olderThanDays: Number(flags.olderThan),
     includePinned: Boolean(flags.includePinned),
   });
-  const result = { results: [], removed, exit: 0 };
+  const result = { results: [], removed: removed.map(publicSnapshot), exit: 0 };
   await reportCommandResult({ interactive, reporter, prompter, plan, result });
   return 0;
 }
 
 function publicSnapshot(snapshot) {
-  const { dir, ...value } = snapshot;
+  const { dir, record, ...value } = snapshot;
   return value;
+}
+
+function publicPlan(plan) {
+  return {
+    ...plan,
+    skills: plan.skills.map(({ restoreRecord, ...skill }) => ({
+      ...skill,
+      snapshots: skill.snapshots.map(({ record, ...snapshot }) => snapshot),
+    })),
+  };
 }
 
 function hasEdits(entry, scanSkill) {
@@ -1389,6 +1423,7 @@ async function runCommand({ command, parsed, ...context }) {
   }
   if (command === "status") {
     if (parsed.flags.apply) throw new CliError(2, "status is read-only and does not accept --apply.");
+    rejectOnConflict({ command, flags: parsed.flags });
     const target = prepareReadTarget({ flags: parsed.flags, env, cwd });
     return runStatus({ target, reporter, prompter, menuLoop });
   }

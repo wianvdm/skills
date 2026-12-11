@@ -532,7 +532,10 @@ test("remove of retired skill with user edits takes a pinned snapshot and preser
   const skill = onlySkill(plan);
   assert.equal(skill.action, "remove");
   assert.deepEqual(skill.ops.map((op) => op.path), ["file.txt"]);
-  assert.deepEqual(skill.snapshots[0], { from: "skill", files: ["file.txt"], pinned: true, reason: "remove user edits" });
+  assert.deepEqual(skill.snapshots[0], {
+    from: "skill", files: ["extra.txt", "file.txt"], pinned: true, reason: "remove",
+    record: current.entry,
+  });
   assert.deepEqual(skill.extras, ["extra.txt"]);
   assert.equal(skill.record, "delete");
   assert.equal(skill.removeEmptyDir, false);
@@ -550,8 +553,7 @@ test("remove held snapshots and deletes pending, and busy requires even-if-busy"
   assert.equal(busy.needs.flag, "--even-if-busy");
   const skill = onlySkill(buildRemovePlan({ ...args, decisions: { evenIfBusy: true }, busy: { alpha: { busy: true } } }));
   assert.deepEqual(skill.pending, { delete: true });
-  assert.equal(skill.snapshots[0].from, "pending");
-  assert.equal(skill.snapshots[0].pinned, false);
+  assert.ok(skill.snapshots.some((snapshot) => snapshot.from === "pending" && !snapshot.pinned));
 });
 
 test("restore cross-version needs the flag and removes only unchanged managed layout files", (t) => {
@@ -600,6 +602,124 @@ test("restore to unmanaged skill writes snapshot files without adding a record",
   assert.equal(skill.ops[0].op, "create");
   assert.equal(skill.ops[0].hash, hash("saved"));
   assert.deepEqual(skill.baseline, {});
+});
+
+function removedSnapshotFixture(t, { skill = "removed", entryOverrides = {} } = {}) {
+  const box = sandbox(t);
+  write(box.root, "snapshot-source/file.txt", "saved");
+  const removedEntry = {
+    version: "v1.0.0", files: { "file.txt": hash("saved") }, protected: [], keep: [], held: null,
+    source: { commit: "old", dirty: false }, installed_at: NOW.toISOString(), incomplete: null,
+    setup: { applied: {}, declined: {} }, ...entryOverrides,
+  };
+  const snapshot = createSnapshot({
+    stateDir: box.stateDir, skill, fromDir: path.join(box.root, "snapshot-source"),
+    files: ["file.txt"], pinned: true, version: "v1.0.0", reason: "remove",
+    record: removedEntry, now: NOW,
+  });
+  const args = {
+    scan: [], source: { skills: [] }, record: { bytesHash: "r", skills: {} }, selection: [skill],
+    decisions: {}, target: box.target, stateDir: box.stateDir, caseInsensitive: true, now: NOW,
+    snapshotId: snapshot.id,
+  };
+  const occupiedArgs = { ...args, record: { bytesHash: "r", skills: { [skill]: removedEntry } } };
+  return { box, removedEntry, args, occupiedArgs };
+}
+
+test("restore of a remove snapshot restores its record and gates an occupied target", (t) => {
+  const { box, removedEntry, args, occupiedArgs } = removedSnapshotFixture(t);
+  const restored = onlySkill(buildRestorePlan(args));
+  assert.equal(restored.record, "set");
+  assert.equal(restored.version.to, "v1.0.0");
+  assert.deepEqual(restored.baseline, removedEntry.files);
+  assert.deepEqual(restored.restoreRecord, removedEntry);
+  assert.equal(restored.exit, 1);
+
+  write(box.target, "removed/file.txt", "newer");
+  const blocked = onlySkill(buildRestorePlan(occupiedArgs));
+  assert.equal(blocked.exit, 2);
+  assert.equal(blocked.needs.flag, "--on-conflict");
+  assert.deepEqual(blocked.conflicts, ["file.txt"]);
+  assert.deepEqual(blocked.ops, []);
+  const override = onlySkill(buildRestorePlan({ ...occupiedArgs, decisions: { onConflict: "override" } }));
+  assert.equal(override.action, "restore");
+  assert.equal(override.ops[0].op, "replace");
+  assert.deepEqual(override.snapshots.map(({ pinned, reason }) => ({ pinned, reason })), [{ pinned: false, reason: "restore" }]);
+});
+
+test("restore gates an unmanaged folder whose files are disjoint from the snapshot", (t) => {
+  const { box, args } = removedSnapshotFixture(t);
+  write(box.target, "removed/other.txt", "mine");
+  const blocked = onlySkill(buildRestorePlan(args));
+  assert.equal(blocked.exit, 2);
+  assert.equal(blocked.needs.flag, "--on-conflict");
+  assert.deepEqual(blocked.conflicts, ["other.txt"]);
+});
+
+test("restore override onto a held entry deletes its pending folder", (t) => {
+  const held = { upstream: "u", since: NOW.toISOString(), conflicts: ["file.txt"] };
+  const { box, occupiedArgs } = removedSnapshotFixture(t, { entryOverrides: { held } });
+  write(box.stateDir, "pending/removed/file.txt", "pending");
+  const plan = onlySkill(buildRestorePlan({ ...occupiedArgs, decisions: { onConflict: "override" } }));
+  assert.deepEqual(plan.pending, { delete: true });
+  assert.deepEqual(
+    plan.snapshots.filter((snapshot) => snapshot.from === "pending").map(({ files, pinned }) => ({ files, pinned })),
+    [{ files: ["file.txt"], pinned: false }],
+  );
+  assert.equal(plan.held, null);
+});
+
+test("restore claims no applied setup and keeps declined steps", (t) => {
+  const setup = { applied: { register: { status: "done" } }, declined: { extra: { status: "declined" } } };
+  const { args } = removedSnapshotFixture(t, { entryOverrides: { setup } });
+  const restored = onlySkill(buildRestorePlan(args));
+  assert.deepEqual(restored.restoreRecord.setup, { applied: {}, declined: setup.declined });
+});
+
+test("restore of a removed held skill clears held", (t) => {
+  const held = { upstream: "u", since: NOW.toISOString(), conflicts: ["file.txt"] };
+  const { args } = removedSnapshotFixture(t, { entryOverrides: { held } });
+  const restored = onlySkill(buildRestorePlan(args));
+  assert.equal(restored.restoreRecord.held, null);
+  assert.equal(restored.held, null);
+});
+
+test("restore of a remove snapshot names the skill by the snapshot casing", (t) => {
+  const { args } = removedSnapshotFixture(t, { skill: "Removed" });
+  const restored = onlySkill(buildRestorePlan({ ...args, selection: ["removed"] }));
+  assert.equal(restored.name, "Removed");
+  assert.equal(restored.action, "restore");
+});
+
+test("restore keep-mine skips the restore and writes nothing", (t) => {
+  const { box, occupiedArgs } = removedSnapshotFixture(t);
+  write(box.target, "removed/file.txt", "newer");
+  const kept = onlySkill(buildRestorePlan({ ...occupiedArgs, decisions: { onConflict: "keep-mine" } }));
+  assert.equal(kept.action, "skip");
+  assert.equal(kept.exit, 1);
+  assert.equal(kept.record, "keep");
+  assert.deepEqual(kept.ops, []);
+  assert.deepEqual(kept.snapshots, []);
+  assert.equal(kept.restoreRecord, undefined);
+});
+
+test("restore save-mine pins a snapshot of the current copy before restoring", (t) => {
+  const { box, occupiedArgs } = removedSnapshotFixture(t);
+  write(box.target, "removed/file.txt", "newer");
+  const saved = onlySkill(buildRestorePlan({ ...occupiedArgs, decisions: { onConflict: "save-mine" } }));
+  assert.equal(saved.action, "restore");
+  assert.deepEqual(saved.snapshots.map(({ files, pinned }) => ({ files, pinned })), [{ files: ["file.txt"], pinned: true }]);
+  assert.equal(saved.ops[0].op, "replace");
+});
+
+test("restore gates a disk-only copy with differing bytes", (t) => {
+  const { box, args } = removedSnapshotFixture(t);
+  write(box.target, "removed/file.txt", "newer");
+  const blocked = onlySkill(buildRestorePlan(args));
+  assert.equal(blocked.exit, 2);
+  assert.equal(blocked.needs.flag, "--on-conflict");
+  assert.deepEqual(blocked.conflicts, ["file.txt"]);
+  assert.deepEqual(blocked.ops, []);
 });
 
 test("fingerprint identifies plan content without touched paths and ignores timestamps", (t) => {

@@ -53,7 +53,9 @@ const REASON_WORDS = new Map([
   ["override", "before the new version replaced them"],
   ["pending resolved", "new version waiting, resolved"],
   ["pending replacement", "new version waiting"],
-  ["remove user edits", "before remove"],
+  ["remove", "before remove"],
+  ["remove restore target exists", "the skill is already in your skills folder"],
+  ["keep existing skill", "kept your copy, nothing restored"],
   ["remove held", "before remove"],
   ["restore", "before restore"],
 ]);
@@ -63,6 +65,7 @@ const QUESTION_WORDS = new Map([
   ["Remove requires a managed skill", "Remove requires a skill installed by this tool"],
   ["Convert the linked folder to a managed copy?", "Replace the linked folder with a copy installed by this tool?"],
   ["Choose a snapshot", "Choose a saved copy"],
+  ["Restore over the existing skill?", "What should happen to your current files?"],
   ["Leave external setup registered while removing managed files?", "Leave external setup registered while removing the files this tool installed?"],
 ]);
 const SAVED_COPY_SOURCE_WORDS = { [SKILL_LABEL.toLowerCase()]: "your files", pending: `the ${NEW_VERSION_WAITING}` };

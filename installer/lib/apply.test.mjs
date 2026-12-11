@@ -690,6 +690,32 @@ test("removeEmptyDir removes an empty skill folder and drops its record", async 
   assert.equal(result.record.skills.alpha, undefined);
 });
 
+test("restore re-adds the record entry stored by remove", async (t) => {
+  const sandbox = sandboxFor(t, "p2-restore-record-");
+  makeSourceRepo(sandbox.repo, {alpha: {version: "v1.0.0", files: {}}});
+  const skillMarkdown = sourcePath(sandbox, "alpha", "SKILL.md");
+  const removedEntry = {
+    ...recordEntry({"SKILL.md": hashFile(skillMarkdown)}),
+    source: {commit: "removed-source", dirty: true},
+    installed_at: "2026-01-01T00:00:00.000Z",
+    setup: {applied: {register: {status: "done"}}, declined: {}},
+  };
+  const skill = planSkill("alpha", {
+    action: "restore",
+    version: {from: null, to: "v1.0.0", label: "restore"},
+    ops: [contentOp({sandbox, skill: "alpha", op: "create", rel: "SKILL.md", options: {preimage: null}})],
+    baseline: removedEntry.files,
+    restoreRecord: removedEntry,
+  });
+  const {plan, record} = makePlan(sandbox, [skill]);
+
+  const result = await run({sandbox, plan, record});
+
+  assert.equal(result.exit, 0, JSON.stringify(result.results));
+  assert.deepEqual(result.record.skills.alpha, removedEntry);
+  assert.deepEqual(readRecord(sandbox.target).record.skills.alpha, removedEntry);
+});
+
 test("hold reuses the existing case-folded record key", async (t) => {
   const sandbox = sandboxFor(t, "r1-14-hold-case-");
   makeSourceRepo(sandbox.repo, {ALPHA: {version: "v2.0.0", files: {}}});

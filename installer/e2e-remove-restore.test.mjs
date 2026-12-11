@@ -25,6 +25,82 @@ function snapshot(box, { id }) {
   return fs.existsSync(path.join(directory, id));
 }
 
+function fileBytes(box, relativePaths) {
+  return Object.fromEntries(relativePaths.map((rel) => [
+    rel,
+    fs.readFileSync(path.join(box.target, ...rel.split("/"))),
+  ]));
+}
+
+function removeSnapshot(box, skill) {
+  const directory = path.join(box.stateDir, "snapshots", skill);
+  const id = fs.readdirSync(directory).find((candidate) => {
+    const meta = JSON.parse(fs.readFileSync(path.join(directory, candidate, "meta.json"), "utf8"));
+    return meta.reason === "remove";
+  });
+  const meta = JSON.parse(fs.readFileSync(path.join(directory, id, "meta.json"), "utf8"));
+  return { id, directory, meta };
+}
+
+test("remove and restore round-trip every managed file and the record entry", async (t) => {
+  const managedFiles = ["SKILL.md", "assets/preset.example.md"];
+  const { box, run } = await fixture(t, {
+    alpha: { version: "v1.0.0", files: { "assets/preset.example.md": "preset\n" } },
+  });
+  assert.equal((await run(["install", "--all", "--apply"])).exit, 0);
+  write(box.target, "alpha/SKILL.md", `${read(box.target, "alpha/SKILL.md")}mine\n`);
+  const before = fileBytes(box, managedFiles.map((rel) => `alpha/${rel}`));
+
+  const removed = await run(["remove", "--skill", "alpha", "--apply", "--json"]);
+  assert.equal(removed.exit, 0, removed.stderr);
+  assert.ok(removed.json().plan.skills[0].snapshots.every((item) => !("record" in item)));
+  assert.equal(record(box).skills.alpha, undefined);
+  const saved = removeSnapshot(box, "alpha");
+  assert.deepEqual(Object.keys(saved.meta.files).sort(), managedFiles);
+
+  const restored = await run([
+    "restore", "--skill", "alpha", "--snapshot", saved.id, "--apply", "--json",
+  ]);
+  assert.equal(restored.exit, 0, restored.stderr);
+  assert.ok(!("restoreRecord" in restored.json().plan.skills[0]));
+  assert.ok(!("record" in (await run(["status", "--json"])).json().snapshots[0]));
+  assert.deepEqual(fileBytes(box, managedFiles.map((rel) => `alpha/${rel}`)), before);
+  const status = await run(["status", "--json"]);
+  const alpha = status.json().skills.find((skill) => skill.name === "alpha");
+  assert.equal(alpha.state, "edited");
+  assert.equal(alpha.edited, true);
+  assert.equal(alpha.version.installed, "v1.0.0");
+  assert.equal(record(box).skills.alpha.version, restored.json().plan.skills[0].version.to);
+  assert.deepEqual(record(box).skills.alpha.files, saved.meta.record.files);
+  assert.deepEqual(record(box).skills.alpha.source, saved.meta.record.source);
+});
+
+test("restore of a remove snapshot gates a reinstalled skill without writing", async (t) => {
+  const managedFiles = ["SKILL.md", "assets/preset.example.md"];
+  const { box, run } = await fixture(t, {
+    alpha: { version: "v1.0.0", files: { "assets/preset.example.md": "preset\n" } },
+  });
+  assert.equal((await run(["install", "--all", "--apply"])).exit, 0);
+  write(box.target, "alpha/SKILL.md", `${read(box.target, "alpha/SKILL.md")}mine\n`);
+  assert.equal((await run(["remove", "--skill", "alpha", "--apply"])).exit, 0);
+  const saved = removeSnapshot(box, "alpha");
+  assert.equal((await run(["install", "--skill", "alpha", "--apply"])).exit, 0);
+  const before = fileBytes(box, managedFiles.map((rel) => `alpha/${rel}`));
+  const recordBefore = read(box.target, ".skills-install.json");
+  const snapshotsBefore = fs.readdirSync(saved.directory);
+
+  const blocked = await run([
+    "restore", "--skill", "alpha", "--snapshot", saved.id, "--apply", "--json",
+  ]);
+
+  assert.equal(blocked.exit, 2, blocked.stderr);
+  assert.equal(blocked.json().plan.skills[0].needs.flag, "--on-conflict");
+  assert.equal(blocked.json().result, null);
+  assert.deepEqual(fileBytes(box, managedFiles.map((rel) => `alpha/${rel}`)), before);
+  assert.equal(read(box.target, ".skills-install.json"), recordBefore);
+  assert.deepEqual(fs.readdirSync(saved.directory), snapshotsBefore);
+});
+
 test("remove preserves user files, pins edits, and requires --leave-setup for external undo", async (t) => {
   const setup = { ...CURRENT_SETUP, protected: ["presets/**"], keep: ["assets/support-email.md"] };
   const { box, run } = await fixture(t, {
@@ -68,7 +144,7 @@ test("remove preserves user files, pins edits, and requires --leave-setup for ex
   assert.equal(read(box.target, "alpha/assets/support-email.md"), "kept");
   assert.equal(read(box.target, "alpha/extra.txt"), "extra");
   const snapshots = (await run(["status", "--json"])).json().snapshots;
-  assert.ok(snapshots.some((item) => item.pinned && item.reason === "remove user edits"));
+  assert.ok(snapshots.some((item) => item.pinned && item.reason === "remove"));
 });
 
 test("remove of a held skill snapshots and deletes pending upstream copies", async (t) => {
@@ -151,7 +227,7 @@ test("restore --prune removes old unpinned snapshots and only includes pinned on
   const old = new Date("2020-01-01T00:00:00.000Z");
   const unpinned = createSnapshot({
     stateDir: box.stateDir, skill: "alpha", fromDir: path.join(box.target, "alpha"), files: ["a.txt"],
-    pinned: false, version: "v1.0.0", reason: "old", now: old,
+    pinned: false, version: "v1.0.0", reason: "old", record: { version: "v1.0.0" }, now: old,
   });
   const pinned = createSnapshot({
     stateDir: box.stateDir, skill: "alpha", fromDir: path.join(box.target, "alpha"), files: ["a.txt"],
@@ -160,9 +236,12 @@ test("restore --prune removes old unpinned snapshots and only includes pinned on
   const dry = await run(["restore", "--prune", "--older-than", "1", "--json"]);
   assert.equal(dry.exit, 1);
   assert.equal(dry.json().plan.prune.candidates.length, 1);
+  assert.equal("record" in dry.json().plan.prune.candidates[0], false);
+  assert.equal("dir" in dry.json().plan.prune.candidates[0], false);
 
   const pruned = await run(["restore", "--prune", "--older-than", "1", "--apply", "--json"]);
   assert.equal(pruned.exit, 0, pruned.stderr);
+  assert.equal(JSON.stringify(pruned.json()).includes('"record"'), false);
   assert.equal(snapshot(box, unpinned), false);
   assert.equal(snapshot(box, pinned), true);
   const all = await run(["restore", "--prune", "--older-than", "1", "--include-pinned", "--apply", "--json"]);

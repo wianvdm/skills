@@ -5,7 +5,7 @@
 ## 4. Open questions
 
 1. **Baseline: hashes in the record or a pristine copy?** Hashes only. The decision table needs equality alone, and a second tree is more state to keep consistent.
-2. **Snapshot scope?** The whole skill folder minus protected paths. Changed files alone cannot be restored into a working skill once the unchanged files have moved on.
+2. **Snapshot scope?** The whole skill folder minus protected and `keep` paths. Changed files alone cannot be restored into a working skill once the unchanged files have moved on.
 3. **Adoption: every differing file a conflict?** No. Decide per skill: files equal to upstream adopt silently, and if any differ, take one pinned snapshot and then install upstream; `[ni]` leaves the skill unmanaged. Without a baseline, stale and edited look identical, and here all 11 skills would raise conflicts the user cannot judge.
 4. **`.upstream` beside the file?** No. Write it to `<target>/.skills-installer/pending/<skill>/<path>`. The skill folder then holds nothing the loader, the orchestrate server hash or a glob can pick up, and removal needs no stray-file rules. This reads the agreed "alongside" as "kept next to the install", not "in the same directory".
 5. **Step types enough?** Use two, `check` and `external`, and give every `external` step a `probe` and an `undo`. Nothing in the repo needs `local` once the scaffold is cut.
@@ -49,7 +49,7 @@ State layout: the record is `<target>/.skills-install.json`. Everything else sit
 ### 6.0 Entry
 
 - Invoked as `npx github:wianvdm/skills[#ref] <command>` or `node installer/install.mjs <command>` from a clone.
-- Source is always the checkout the installer runs from.
+- `install` and `configure` use the checkout the installer runs from unless `--source` is given. `check` and `update` use GitHub `main` unless `--source` or `--remote` is given; an npx `#<ref>` does not change that default. `status` always uses the installer's checkout.
 - `? mode` -> TTY and no `--apply`: interactive. Otherwise non-interactive: every decision comes from a flag or its `[ni]` default, and a decision with no safe default stops with exit 2 and names the flag.
 - `? command` -> `status | install | remove | restore`. None: interactive menu; `[ni]` `status`.
 - One command per run, except in the TUI: a command chosen from the menu that ends read-only (Status, Check) or fails with a recoverable error (a usage or state error the installer reports, not a crash) offers `enter back to menu · q quit`. Enter returns to the menu, `q` ends the run. Exit code is the last command's (the error's after a recoverable error). `q` at the menu exits with it; `q` at a menu that ran nothing exits 130. A command named on the command line, `--json`, non-interactive runs and the numbered fallback run one command and exit with its code.
@@ -170,7 +170,7 @@ Folders in neither the record nor the source are invisible to the installer.
      - Interactive: `? I ran it, check again | Skip for now | Never ask again`.
      - `[ni]` list as pending, exit 1.
 4. Declined steps go in the record so `status` stops raising them.
-5. Presets -> never created by setup; when the skill ships an example and has no presets, point to Configure to copy it.
+5. Presets -> never created by setup; when the skill ships an example and has no presets, non-interactive output says "Run `skills configure <skill>` to copy it"; interactive runs point to Configure.
 
 ### 6.7 Remove (per skill)
 
@@ -178,16 +178,17 @@ Folders in neither the record nor the source are invisible to the installer.
 2. External steps probe as current or drifted -> show the undo command.
    - Interactive: `? I ran it, check again | Leave it registered | Cancel`.
    - `[ni]` stop with exit 2 unless `--leave-setup`.
-3. Managed files changed by the user -> pinned snapshot, no prompt.
+3. Pinned snapshot of the whole skill folder minus protected and `keep` paths, reason `remove`, no prompt. Its `meta.json` stores the removed record entry. No files, no snapshot.
 4. Delete managed files. Protected paths, user files and `keep` entries stay.
-5. Folder empty -> delete it. Otherwise leave it and list what remains. With `SKILL.md` gone the skill no longer loads; a later install finds nothing differing and adopts silently.
+5. Folder empty -> delete it. Otherwise leave it and list what remains. With `SKILL.md` gone the skill no longer loads.
 6. Drop the skill from the record. State outside the target (`~/.orchestrate-state`) is untouched; print its path.
 
 ### 6.8 Restore
 
 1. List snapshots per skill, pinned first -> `? pick` `[ni]` needs `--snapshot <id>`.
 2. Current non-protected files differ from the snapshot -> snapshot them first.
-3. Restore files; never write protected paths. The baseline is unchanged, so restored files show as user changes on the next scan.
+3. Snapshot from `remove` and the target already holds the skill (a record entry, or files whose bytes differ; hashes ignore CRLF and BOM) -> exit 2 naming `--on-conflict`. `override` restores and keeps the current copy in an unpinned snapshot; `save-mine` keeps it pinned, then restores; `keep-mine` skips the restore, exit 1, no writes. Interactive: `? What should happen to your current files?`.
+4. Restore files byte-identical; never write protected paths. A `remove` snapshot also re-adds the record entry with `held` cleared, so the skill is managed again. Setup steps are not claimed as applied (remove undid them): rerun setup. For other snapshots the baseline is unchanged, so restored files show as user changes on the next scan.
 
 ### 6.9 Recovery (journal found in preflight)
 
@@ -205,5 +206,5 @@ Folders in neither the record nor the source are invisible to the installer.
 - **Record shape:** `schema`, `hash`, `installer`, and per skill `version`, `source` (commit and dirty flag when `.git` exists), `files`, `held`, `keep`, `setup` (applied and declined steps, undo recipes).
 - **External files:** `~/.claude.json` and `settings.json` are read for probes, never written.
 - **Output:** human summary; `--json` emits the plan and the result.
-- **Exit codes:** 0 done or up to date; 1 work pending (updates, held skills, pending setup); 2 a decision needs a flag; 3 error, affected skills rolled back.
+- **Exit codes:** 0 done, up to date, or a check with downgrades alone; 1 work pending (skill upgrades, held skills, pending setup); 2 a decision needs a flag; 3 error, affected skills rolled back.
 - **Privacy:** no network access of its own; fetching is npm's or git's.

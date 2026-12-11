@@ -33,7 +33,7 @@ Repo check rule: no skill name from `skills/*` may appear in `installer/lib/**` 
 | --check | check | fetch remote versions; report skills whose version changed; writes nothing |
 | --update [skill...] | update [--skill ...] | update installed (or named) skills whose remote version differs |
 | --install <skill...> | install --skill ... | add skills not installed |
-| --remove <skill...> | remove --skill ... | remove; edits snapshotted first |
+| --remove <skill...> | remove --skill ... | remove; whole folder snapshotted first (pinned, minus protected and keep) |
 | --restore <skill> | restore --skill ... | pick snapshot and restore |
 | --configure <skill> [instructions] | configure <skill> | agent: interview from the skill's assets/preset.example.md + SKILL.md preset section, write presets/<name>.md (or default.md), show it, run the skill's check. Manual: scaffold from example, print path, never overwrite an existing preset |
 | --sandbox [action] | sandbox [cmd] | run any action in a throwaway copy |

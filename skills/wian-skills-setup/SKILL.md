@@ -3,7 +3,7 @@ name: wian-skills-setup
 description: Use on '/wian-skills-setup', or when asked to install, update, check, remove, restore, configure or sandbox these skills.
 argument-hint: "[preset <name>] [--status|--check|--update [skill...]|--install <skill...>|--remove <skill...>|--restore <skill>|--configure <skill> [instructions]|--sandbox [action]]"
 metadata:
-  version: "v1.0.2"
+  version: "v1.0.3"
 ---
 
 # Wian skills setup
@@ -54,7 +54,7 @@ Without a host question tool, return the plan and unanswered questions without a
 
 ## Hard stops
 
-- Pass `--on-conflict override` only after a host question that explicitly says applying will discard local edits and the user explicitly approves that loss. An initial override request or general approval to proceed is not that answer; without it, leave the plan unapplied.
+- For update or install, pass `--on-conflict override` only after a host question that explicitly says applying will discard local edits and the user explicitly approves that loss. For restore, ask with the restore wording: override keeps the current files as a copy until pruned. An initial override request or general approval to proceed is not that answer; without it, leave the plan unapplied.
 - Never delete a skill, file, snapshot or external registration without the user's explicit answer approving that deletion. A general request to proceed is not an answer to an unshown decision.
 - Never write outside the resolved target or sandbox. The only direct file write permitted to this skill is the approved new preset in `references/configure.md`.
 - Stop on unreadable or invalid JSON, an unknown decision, an ambiguous target, a timeout, or exit 3. Preserve the installer's error and leave the plan unapplied.

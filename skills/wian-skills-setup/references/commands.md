@@ -5,8 +5,9 @@ Use the launch prefix, target and approvals resolved in `SKILL.md`. Every comman
 ## Selection and source
 
 - Pass skill names as `--skill a,b`; repeat the flag or use comma-separated names. Match the user's selection exactly.
-- `update` without a selection defaults to every managed skill and fetches only skills whose remote version differs. Skills reported `unavailable` are skipped with their reason; other changes still plan. `install` requires `--skill` or an explicit `--all`.
-- `--source <path>` uses that checkout for `check` and `update`, and replaces the installer's own checkout for `install`.
+- `update` without a selection defaults to every managed skill and fetches only skills whose remote version differs. `install` requires `--skill` or an explicit `--all`.
+- In `check` and `update`, a source skill with a missing or invalid manifest, or another source error, is `unavailable`: skipped with its reason without blocking other changes.
+- `--source <path>` uses that checkout for `check` and `update`, and replaces the installer's own checkout for `install` and `configure`.
 - `--remote <url>` selects the remote for `check` and `update`. The default is `https://github.com/wianvdm/skills.git`, branch `main`. Preserve source and remote flags on every re-plan and apply.
 - `--json` never enters the TUI, so `--no-tui` and `SKILLS_NO_TUI=1` (numbered prompter) are not needed here.
 - `-y` means `--apply`; this skill uses `--apply` to keep the write explicit. It passes `--on-conflict override` only after the explicit loss-of-local-edits approval in `SKILL.md`.
@@ -20,6 +21,9 @@ Use a flag only when the installer names that decision and the user explicitly c
 | Conflict: discard my local edits | `--on-conflict override` |
 | Conflict: keep my files and skip this update | `--on-conflict keep-mine` |
 | Conflict: save my copy (kept until I delete it), then update | `--on-conflict save-mine` |
+| Restore conflict: restore, keep my current files as a copy until pruned | `--on-conflict override` |
+| Restore conflict: save my current files (kept until I delete them), then restore | `--on-conflict save-mine` |
+| Restore conflict: keep my files and skip the restore (exit 1) | `--on-conflict keep-mine` |
 | Take over a skill that is on disk, not tracked, and differs (save my copy first) | `--adopt snapshot` |
 | Allow a downgrade | `--allow-downgrade` |
 | Allow a major-version change | `--allow-major` |
@@ -40,8 +44,8 @@ Use a flag only when the installer names that decision and the user explicitly c
 | Command or phase | Exit | Action |
 |---|---:|---|
 | `status` | 0 | Report installed versus source versions, edits, skipped updates, setup steps to finish and saved copies. It never contacts the remote. |
-| `check` | 0 | No skill updates; report any installer-version notice. An installer-only change still exits 0. |
-| `check` | 1 | Updates available; report them without applying. |
+| `check` | 0 | No skill upgrades; report downgrades and any installer-version notice. A downgrade alone has `skills[].status: "downgrade"` and exits 0. |
+| `check` | 1 | A skill upgrade is available; report it without applying. |
 | `check` | 3 | Remote unreachable; show the error and the installer's `--source <path>` fallback. |
 | Plan | 0 | No work; report the result and do not apply. |
 | Plan | 1 | Work or pending setup; explain and resolve every reported decision. |
@@ -50,8 +54,8 @@ Use a flag only when the installer names that decision and the user explicitly c
 | Any installer command | 2 | A decision or required input is missing; do not guess it. |
 | Any installer command | 3 | Error; preserve the message and rollback details, and stop. |
 | Any installer command | 130 | Interrupted; report that the installer exited without claiming completion. |
-| Manual `configure` | 0 | Report the JSON path and `created` or `exists` state. |
-| Manual `configure` | 2 | No source example or another usage stop; report it without creating a file. |
+| Manual `configure` | 0 | Report the created preset path from the JSON. |
+| Manual `configure` | 2 | No source example, an existing preset (`Preset already exists`), or another usage stop; report it without creating or changing a file. |
 | `sandbox` | command exit | Report the sandbox path and the action's own exit; do not relabel it as an installer plan exit. |
 
 A timeout, invalid JSON, or output inconsistent with these codes stops the run. Never retry a write blindly. Re-plan once after corrected input or drift; if the same failure repeats, return both commands, outputs and attempted correction.

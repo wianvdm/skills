@@ -28,7 +28,7 @@ Repo check rule: no skill name from `skills/*` may appear in `installer/lib/**` 
 ## 3. Commands (identical names in installer and skill)
 | Skill `/wian-skills-setup` | Installer `install.mjs` | Behaviour |
 |---|---|---|
-| (no args) | (no args) | status then menu of next actions (TUI in TTY: menu first; Status, Check and recoverable errors return to it, exit code is the last command's) |
+| (no args) | (no args) | status then menu of next actions (TUI in TTY: menu first; Status, Check and recoverable errors, meaning a usage or state error the installer reports and not a crash, return to it; exit code is the last command's) |
 | --status | status | installed vs available versions, edits, held, pending setup |
 | --check | check | fetch remote versions; report skills whose version changed; writes nothing |
 | --update [skill...] | update [--skill ...] | update installed (or named) skills whose remote version differs |

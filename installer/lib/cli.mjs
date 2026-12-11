@@ -65,8 +65,9 @@ class CliError extends Error {
 }
 
 class MenuReturn {
-  constructor(exit) {
+  constructor(exit, errorMessage = null) {
     this.exit = exit;
+    this.errorMessage = errorMessage;
   }
 }
 
@@ -969,7 +970,7 @@ function statusDocument({ target, source, recordRead, scan }) {
   };
 }
 
-async function runStatus({ target, reporter, prompter, menuLoop = false }) {
+async function runStatus({ target, reporter, prompter, menuLoop }) {
   const recordRead = readRecord(target.skillsDir);
   if (!["absent", "ok"].includes(recordRead.status)) throw new CliError(3, recordRead.error ?? "Record cannot be read.");
   const record = usableRecord(recordRead);
@@ -1134,7 +1135,7 @@ function emptyUpdatePlan({ context }) {
 }
 
 async function runWriteCommand(options) {
-  const { command, env, cwd, interactive, prompter, reporter, menuLoop } = options;
+  const { command, env, cwd, interactive, prompter, reporter } = options;
   let { flags } = options;
   let updateComparison = null;
   let updateComparisonDeferred = false;
@@ -1162,12 +1163,8 @@ async function runWriteCommand(options) {
       const tuiSummary = interactive && !reporter.json && prompter.showVersions;
       const names = changedNames(updateComparison);
       if (tuiSummary) {
-        const nothingToUpdate = names.length === 0;
-        const reviewed = await prompter.showVersions(renderVersions(updateComparison), {
-          review: !nothingToUpdate, backToMenu: menuLoop && nothingToUpdate,
-        });
+        const reviewed = await prompter.showVersions(renderVersions(updateComparison), { review: names.length > 0 });
         if (reviewed === BACK) return BACK;
-        if (menuLoop && nothingToUpdate && reviewed !== QUIT) return new MenuReturn(0);
       }
       flags = { ...flags, skill: names.join(","), all: false };
       if (names.length === 0) {
@@ -1229,7 +1226,7 @@ async function runWriteCommand(options) {
           if (interactive && !reporter.json && prompter.isTui) {
             const returnToPicker = ["install", "remove", "restore"].includes(command);
             const answer = await prompter.showBlocked(blockedLines(plan), { returnToPicker });
-            if (answer === "quit" || !returnToPicker) return 2;
+            if (answer === QUIT || !returnToPicker) return 2;
             flags = { ...flags, skill: undefined, all: false };
             previousSelection = null;
             previousSnapshot = undefined;
@@ -1335,10 +1332,16 @@ function printEnding(options) {
   printTuiEnding(options);
 }
 
+function flushMenuError({ lastError, lastExit, exitCode, stderr }) {
+  if (lastError === null || exitCode !== lastExit) return null;
+  stderr.write(`Error: ${lastError}\n`);
+  return lastError;
+}
+
 async function menuReturnAfterError({ error, menuLoop, prompter, signal }) {
   if (!menuLoop || signal.aborted || !(error instanceof CliError)) throw error;
   if (await prompter.showError(error.message) === QUIT) throw error;
-  return new MenuReturn(error.exit);
+  return new MenuReturn(error.exit, error.message);
 }
 
 async function runCommand({ command, parsed, ...context }) {
@@ -1376,6 +1379,8 @@ export async function main(argv = process.argv.slice(2), options = {}) {
   let exitCode = 0;
   let applyStarted = false;
   let skippedSkills = 0;
+  let lastExit = null;
+  let lastError = null;
   const controller = new AbortController();
   const finish = (code) => {
     exitCode = code;
@@ -1419,7 +1424,6 @@ export async function main(argv = process.argv.slice(2), options = {}) {
       });
     }
     let requestedCommand = parsed.command;
-    let lastExit = null;
     let showInitialStatus = requestedCommand === null && interactive && !prompter.isTui;
     while (true) {
       if (showInitialStatus) {
@@ -1454,7 +1458,10 @@ export async function main(argv = process.argv.slice(2), options = {}) {
       } catch (error) {
         outcome = await menuReturnAfterError({ error, menuLoop, prompter, signal: controller.signal });
       }
-      if (outcome instanceof MenuReturn) lastExit = outcome.exit;
+      if (outcome instanceof MenuReturn) {
+        lastExit = outcome.exit;
+        lastError = outcome.errorMessage;
+      }
       if (outcome instanceof MenuReturn || outcome === BACK) {
         requestedCommand = null;
         continue;
@@ -1472,7 +1479,7 @@ export async function main(argv = process.argv.slice(2), options = {}) {
     signal?.removeEventListener("abort", abort);
     const tui = prompter?.isTui ? prompter : null;
     prompter?.close();
-    const errorMessage = reporter.flushError();
+    const errorMessage = reporter.flushError() ?? flushMenuError({ lastError, lastExit, exitCode, stderr });
     printEnding({
       tui, prompter, json: reporter.json, exitCode, applyStarted, skippedSkills, errorMessage, env, stdout,
     });

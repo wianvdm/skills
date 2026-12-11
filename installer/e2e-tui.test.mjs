@@ -801,7 +801,7 @@ test("item 10 Check returns to the menu and the exit code is the last command's"
   assert.match(stripAnsi(statusAfterCheck.output), /Exit: 0\n$/);
 });
 
-test("item 10 an unchanged Update chosen from the menu returns to the menu", async (t) => {
+test("R3 an unchanged Update chosen from the menu ends the run", async (t) => {
   const { box, run } = await fixture(t);
   assert.equal((await run(["install", "--all", "--apply"])).exit, 0);
   const result = await drive(run, ["--source", box.repo], [
@@ -809,10 +809,10 @@ test("item 10 an unchanged Update chosen from the menu returns to the menu", asy
     { text: "Choose a command.", key: DOWN },
     { text: "Choose a command.", key: ENTER },
     { text: "Everything is up to date.", key: ENTER },
-    { text: "Choose a command.", key: "q" },
   ]);
   assert.equal(result.exit, 0, result.stderr);
-  assert.match(result.output, /enter back to menu · q quit/);
+  assert.match(result.output, /enter close · q quit/);
+  assert.equal(result.output.match(/Choose a command\./g)?.length, 3);
   assertRestored(result);
 });
 
@@ -856,6 +856,23 @@ test("item 10 a recoverable error offers the menu and the exit code is the last 
     { text: "Choose a command.", key: "q" },
   ]);
   assert.equal(quitAtMenu.exit, 2, quitAtMenu.stderr);
+  assert.match(quitAtMenu.stderr, /Error: configure requires an installed skill\./);
+});
+
+test("R1 a Check then Status then q ending shows no earlier phase or diagnostics", async (t) => {
+  const { box, run } = await fixture(t);
+  assert.equal((await run(["install", "--all", "--apply"])).exit, 0);
+  replaceSource(box, { alpha: { version: "v1.1.0", files: { "a.txt": "new" } } });
+  const result = await drive(run, ["--source", box.repo], [
+    { text: "Choose a command.", key: DOWN },
+    { text: "Choose a command.", key: ENTER },
+    { text: "enter back to menu · q quit", key: ENTER },
+    { text: "Choose a command.", key: ENTER },
+    { text: "enter back to menu · q quit", key: "q" },
+  ]);
+  const ending = stripAnsi(result.output.slice(result.output.lastIndexOf(RESTORE_TERMINAL)));
+  assert.doesNotMatch(ending, /Checking /);
+  assert.equal(ending.match(/Snapshot disk use:/g)?.length, 1);
 });
 
 test("apply and JSON on a TTY never enter the alternate screen", async (t) => {

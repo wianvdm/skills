@@ -355,6 +355,7 @@ export function createTuiPrompter({ stdin, stdout, env, signal, onInterrupt }) {
   async function selectCommand({ quitValue } = {}) {
     setContext({ command: null });
     summaryOnlyLines.splice(0, summaryOnlyLines.length);
+    terminal.resetSummary();
     const options = COMMAND_OPTIONS
       .filter((option) => !env.SKILLS_SANDBOX_ROOT || option.value !== "sandbox")
       .map((option) => option.value === "restore" && context.hasSnapshots === false
@@ -456,9 +457,10 @@ export function createTuiPrompter({ stdin, stdout, env, signal, onInterrupt }) {
       footer: "up/down move · enter choose · pgup/pgdn scroll · q quit",
       back: false,
     };
-    const payloadMaxStart = () => payloadScrollMetrics({
+    const payloadMaxStart = (deferredLines) => payloadScrollMetrics({
       screen,
       header,
+      deferredLines,
       columns: stdout.columns ?? MIN_COLUMNS,
       rows: stdout.rows ?? MIN_ROWS,
     }).maxStart;

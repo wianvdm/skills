@@ -95,6 +95,11 @@ export function createTerminal({ stdin, stdout, env, signal, onInterrupt }) {
     return [...deferredSummary];
   }
 
+  function resetSummary() {
+    pendingSummary = [];
+    deferredSummary = [];
+  }
+
   function setHeader(header) {
     currentHeader = header;
   }
@@ -106,9 +111,12 @@ export function createTerminal({ stdin, stdout, env, signal, onInterrupt }) {
     currentHeader = header;
     pendingSummary = [];
     const promptDeferredLines = takeDeferredLines();
+    const promptScreen = screen.payloadMaxStart
+      ? { ...screen, payloadMaxStart: () => screen.payloadMaxStart(promptDeferredLines) }
+      : screen;
 
     return new Promise((resolve, reject) => {
-      let state = initialState(screen);
+      let state = initialState(promptScreen);
       let accepting = false;
       let finished = false;
       let settleTimer = null;
@@ -190,5 +198,5 @@ export function createTerminal({ stdin, stdout, env, signal, onInterrupt }) {
     throw error;
   }
 
-  return { prompt, print, deferOutput, summary, deferredSummary: getDeferredSummary, setHeader, close };
+  return { prompt, print, deferOutput, summary, deferredSummary: getDeferredSummary, resetSummary, setHeader, close };
 }

@@ -742,3 +742,42 @@ test("item 10 a Check ending offers the menu only when asked", async (t) => {
   await press(stdin, "q");
   assert.equal(await menu, "quit");
 });
+
+test("R1 showing the menu again drops the previous command's summary lines", async (t) => {
+  const { stdin, prompter } = fixture(t);
+  prompter.deferOutput(["Lock held by another run."]);
+  assert.deepEqual(prompter.deferredSummary(), ["Lock held by another run."]);
+  const menu = prompter.selectCommand({ quitValue: "quit" });
+  await press(stdin, "q");
+  assert.equal(await menu, "quit");
+  assert.deepEqual(prompter.summary(), []);
+  assert.deepEqual(prompter.deferredSummary(), []);
+});
+
+test("R8 setup paging reaches the last payload line when deferred lines sit above it", async (t) => {
+  const { stdin, stdout, prompter, text } = fixture(t);
+  stdout.columns = 80;
+  stdout.rows = 24;
+  prompter.setContext({ command: "install" });
+  prompter.deferOutput(["Notice one.", "Notice two.", "Notice three.", "Notice four."]);
+  const env = Object.fromEntries(Array.from({ length: 40 }, (_, index) => [
+    `SKILL_${String(index).padStart(2, "0")}`, `value_${index}`,
+  ]));
+  const answer = prompter.ask({
+    skill: "alpha", step: { id: "register" }, state: "absent", commands: [], undo: [], env,
+  });
+  const latestFrame = () => text().split("\x1b[H\x1b[2J").at(-1);
+  await delay(SETTLE_MS);
+  const frames = [latestFrame()];
+  for (let index = 0; index < 12; index += 1) {
+    await press(stdin, "\x1b[6~");
+    frames.push(latestFrame());
+  }
+  const paged = frames.join("\n");
+  for (let index = 0; index < 40; index += 1) {
+    assert.match(paged, new RegExp(`SKILL_${String(index).padStart(2, "0")}=value_${index}`));
+  }
+  await press(stdin, "\x1b[B");
+  await press(stdin, "\r");
+  assert.equal(await answer, "skip");
+});

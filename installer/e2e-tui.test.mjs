@@ -949,6 +949,7 @@ for (const [label, args, env] of [
   ["--no-tui", ["--no-tui", "install"], undefined],
   ["SKILLS_NO_TUI=1", ["install"], { SKILLS_NO_TUI: "1" }],
   ["SKILLS_NO_TUI=true", ["install"], { SKILLS_NO_TUI: "true" }],
+  ["SKILLS_NO_TUI=TRUE", ["install"], { SKILLS_NO_TUI: "TRUE" }],
 ]) {
   test(`item 15 ${label} selects the numbered prompter on a capable terminal`, async (t) => {
     const { box, run } = await fixture(t);

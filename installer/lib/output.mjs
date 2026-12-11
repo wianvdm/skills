@@ -13,7 +13,7 @@ export const STATE_WORDS = {
   unmanaged: "on disk, not tracked",
   clean: "installed",
   edited: "installed, you edited it",
-  held: "update skipped, your changes kept",
+  held: "update skipped (your changes kept)",
   missing: "installed, files missing",
   incomplete: "install unfinished",
   invalid: "source invalid",
@@ -25,6 +25,7 @@ export const KEPT_COPY_NOTE = "kept until you delete it";
 export const NEW_VERSION_WAITING = "new version waiting";
 export const YOURS_NOTE = "yours, never overwritten";
 export const EXTRA_NOTE = "not part of the skill, left alone";
+const INTERRUPTED_ERROR = "Interrupted before apply.";
 const RESULT_WORDS = { held: "update skipped (your changes kept)", interrupted: "stopped" };
 const REASON_WORDS = new Map([
   ["only managed skills can be removed", "only skills installed by this tool can be removed"],
@@ -41,6 +42,10 @@ const REASON_WORDS = new Map([
   ["snapshot required", "saved copy required"],
   ["snapshot not found", "saved copy not found"],
   ["unknown skill or snapshot", "unknown skill or saved copy"],
+  ["linked", "linked folder"],
+  ["busy", "skill is busy"],
+  ["downgrade", "older than the installed version"],
+  ["major upgrade", "new major version"],
   ["snapshot", "before take over"],
   ["adopt", "before take over"],
   ["repair", "before repair"],
@@ -58,6 +63,9 @@ const QUESTION_WORDS = new Map([
   ["Remove requires a managed skill", "Remove requires a skill installed by this tool"],
   ["Convert the linked folder to a managed copy?", "Replace the linked folder with a copy installed by this tool?"],
   ["Choose a snapshot", "Choose a saved copy"],
+  ["snapshot required", "saved copy required"],
+  ["snapshot not found", "saved copy not found"],
+  ["unknown skill or snapshot", "unknown skill or saved copy"],
   ["Leave external setup registered while removing managed files?", "Leave external setup registered while removing the files this tool installed?"],
 ]);
 const SAVED_COPY_SOURCE_WORDS = { [SKILL_LABEL.toLowerCase()]: "your files", pending: `the ${NEW_VERSION_WAITING}` };
@@ -74,7 +82,11 @@ export function reasonText(reason) {
 }
 
 export function questionText(question) {
-  return QUESTION_WORDS.get(question) ?? question;
+  return (QUESTION_WORDS.get(question) ?? question).replaceAll("; ", " · ");
+}
+
+export function resultErrorText(error) {
+  return error === INTERRUPTED_ERROR ? STOPPED_MESSAGE : error;
 }
 
 export function resultWord(status) {
@@ -177,7 +189,7 @@ export function renderVersions(report) {
     name: skill.name,
     installed: skill.installed ?? "none",
     available: skill.status === "unavailable"
-      ? `unavailable; ${skill.reason}`
+      ? `unavailable · ${skill.reason}`
       : skill.changed ? skill.available : "up to date",
   }));
   lines.push(...renderTable({
@@ -200,7 +212,7 @@ export function renderComparison(report) {
   const location = report.source.url ?? report.source.path;
   lines.push(`Source: ${location} (${report.source.commit ?? "unknown"})`);
   for (const skill of report.skills) {
-    if (skill.status === "unavailable") lines.push(`${skill.name}: unavailable; ${skill.reason}`);
+    if (skill.status === "unavailable") lines.push(`${skill.name}: unavailable · ${skill.reason}`);
     else if (!skill.changed) lines.push(`${skill.name}: up to date (${skill.installed ?? "none"})`);
     else lines.push(`${skill.name}: ${skill.installed ?? "none"} -> ${skill.available}`);
   }
@@ -307,7 +319,7 @@ export function renderResult(result, {
   if (!result) return "Cancelled. Nothing was changed.\n";
   const lines = [];
   for (const item of result.results ?? []) {
-    lines.push(`${item.name}: ${resultWord(item.status)}${resultVersion(item, plan)}${item.error ? ` · ${item.error}` : ""}`);
+    lines.push(`${item.name}: ${resultWord(item.status)}${resultVersion(item, plan)}${item.error ? ` · ${resultErrorText(item.error)}` : ""}`);
   }
   for (const [skill, setup] of Object.entries(result.setup ?? {})) {
     lines.push(...setupResultLines(skill, setup, { columns, platform }));
@@ -331,9 +343,9 @@ export function renderResult(result, {
 function statusFlags(skill) {
   return [
     skill.held ? "update skipped (your changes kept)" : null,
-    skill.retired ? "retired" : null,
-    skill.edited ? "edited" : null,
-    skill.incomplete ? "incomplete" : null,
+    skill.retired ? STATE_WORDS.retired : null,
+    skill.edited ? "you edited it" : null,
+    skill.incomplete ? STATE_WORDS.incomplete : null,
     skill.pendingSetup.length ? `setup step to finish: ${skill.pendingSetup.join(", ")}` : null,
   ].filter(Boolean).join(", ");
 }

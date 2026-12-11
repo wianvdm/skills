@@ -168,7 +168,7 @@ export function createPrompter({
 
   async function ask(payload) {
     printPayload(stdout, payload, env);
-    return choose(setupQuestion(payload), setupOptions(payload.kind === "undo"));
+    return choose(setupQuestion(payload), setupOptions(payload.kind));
   }
 
   async function selectCommand() {

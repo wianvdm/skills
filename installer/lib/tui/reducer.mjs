@@ -142,11 +142,12 @@ function reduceHelp(state, key) {
 
 export function initialState(screen) {
   const options = screen.options ?? [];
-  const initial = options.findIndex((option) => option.value === screen.initial);
+  const initial = options.findIndex((option) => option.value === screen.initial && !option.disabled);
+  const firstEnabled = options.findIndex((option) => !option.disabled);
   const checked = options.filter((option) => option.checked && !option.disabled).map((option) => option.value);
   return {
     screen,
-    cursor: initial < 0 ? 0 : initial,
+    cursor: initial < 0 ? Math.max(firstEnabled, 0) : initial,
     checked,
     showDetail: false,
     applyToRemaining: Boolean(screen.initialRepeat),

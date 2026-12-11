@@ -206,7 +206,7 @@ test("MUST 2 disabled skills cannot be selected and empty submit names the recov
       { value: "c", label: "Gamma" },
     ],
   });
-  let state = initialState(screen);
+  let state = { ...initialState(screen), cursor: 0 };
   state = reduce(state, KEY.SPACE);
   assert.deepEqual(state.checked, []);
   state = reduce(state, KEY.ENTER);
@@ -273,4 +273,15 @@ test("item 16 help lists the keys and five glossary terms", () => {
   for (const term of ["on disk, not tracked", "take over", "saved copy", "update skipped", "yours, never overwritten"]) {
     assert.ok(text.includes(term), term);
   }
+});
+
+test("R11 the cursor starts on the first enabled option when initial is missing or disabled", () => {
+  const disabledFirst = [
+    { value: "a", label: "Alpha", disabled: true },
+    { value: "b", label: "Beta" },
+    { value: "c", label: "Gamma" },
+  ];
+  assert.equal(initialState(select({ options: disabledFirst })).cursor, 1);
+  assert.equal(initialState(select({ options: disabledFirst, initial: "a" })).cursor, 1);
+  assert.equal(initialState(select({ options: disabledFirst, initial: "c" })).cursor, 2);
 });

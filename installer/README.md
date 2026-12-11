@@ -48,12 +48,12 @@ skills sandbox [--json] --list
 skills sandbox [--json] --clean <id|all>
 ```
 
-With no command, a supported TTY opens the command menu: **Status, Check, Update, Install, Remove, Restore, Configure, Sandbox**. The menu opens with a state line (`12 available · 1 installed · 2 on disk, not tracked`) and a description beside each command. Update, Remove and Configure are disabled with a reason when nothing is installed, and Restore when there are no saved copies; Check stays enabled because it also compares installer versions. An unreadable install record replaces the counts with `Install record unreadable: <reason>`. Up and down skip disabled rows, and focus starts on Status. The state comes from a local scan, never the network. After a menu-chosen Status, Check or recoverable error the TUI offers `enter back to menu · q quit` (see Interactive UI). The numbered fallback shows status before its menu. A non-TTY run performs `status`.
+With no command, a supported TTY opens the command menu: **Status, Check, Update, Install, Remove, Restore, Configure, Sandbox**. The menu opens with a state line (`12 available · 1 installed · 2 on disk, not tracked`) and a description beside each command. Update, Remove and Configure are disabled with a reason when nothing is installed, and Restore when there are no saved copies; Check stays enabled with nothing installed because it also compares installer versions. An unreadable install record replaces the counts with `Install record unreadable: <reason>` and disables Update, Check, Remove and Configure; Status stays enabled and shows the error. Up and down skip disabled rows, and focus starts on Status. The state comes from a local scan, never the network. After a menu-chosen Status, Check or recoverable error the TUI offers `enter back to menu · q quit` (see Interactive UI). The numbered fallback shows status before its menu. A non-TTY run performs `status`.
 
 - `status`: show installed and source versions, edits, skipped updates, setup steps to finish and saved copies. It never contacts the remote.
 - `check`: compare installed skills, or `--skill` selections, with the remote. It writes only the remote cache. Exit 0 means no skill changes, including installer-only changes; 1 means skill updates are available, and 3 means the remote is unreachable.
-- `update`: select every managed skill by default. Fetch and plan only skills whose remote version differs; report the others as up to date. Missing or malformed remote skills are `unavailable`, skipped with a reason, and do not block other updates.
-- `install`: add skills from the installer's checkout, or from `--source`. An already-managed skill still produces a plan and points to `update`.
+- `update`: select every skill installed by this tool by default. Fetch and plan only skills whose remote version differs; report the others as up to date. Missing or malformed remote skills are `unavailable`, skipped with a reason, and do not block other updates.
+- `install`: add skills from the installer's checkout, or from `--source`. A skill already installed by this tool still produces a plan and points to `update`.
 - `remove`: remove the files this tool installed, saving a copy of your edits first. External state is left untouched.
 - `restore`: put back a saved copy. Without `--snapshot`, an interactive run offers the available saved copies; non-interactive restore requires `--snapshot`.
 - `configure`: copy `skills/<skill>/assets/preset.example.md` to `<target>/<skill>/presets/<name>.md`, using `default.md` without `--preset`. Never overwrite an existing preset. JSON returns `{ skill, example, preset, created, exists }`; a missing example exits 2.
@@ -92,7 +92,7 @@ Keys:
 - `?`: help.
 - `q` / Ctrl-C: exit 130, release the lock and restore the terminal. On Cannot continue, `q` instead exits 2 and retains the blocked reason; Enter returns to the picker only for Install, Remove and Restore. Ctrl-C during apply prints `Stopped. Nothing is left half-written.`; `q` elsewhere before apply prints `Quit. Nothing was changed.`
 
-`NO_COLOR` disables SGR colour; `FORCE_COLOR=1` forces it and `FORCE_COLOR=0` disables it. `FORCE_COLOR` never selects the alternate screen. Inline errors start with `! `, so they read without colour. Human output uses one vocabulary: `on disk, not tracked`, `not installed`, `take over`, `saved copy`, `update skipped (your changes kept)`, `yours, never overwritten`, `not part of the skill, left alone`, `new version waiting` and `setup step to finish`; `·` is the only separator and `... n more` the only overflow marker. `--json` keeps the internal names (`unmanaged`, `absent`, `adopt`, `snapshot`, `held`, `pending`) and flag values. The numbered fallback is used when raw mode is unavailable, `TERM=dumb`, the terminal is smaller than 60 columns by 12 rows, `--no-tui` is passed, or `SKILLS_NO_TUI` is `1` or `true`. Each numbered prompt states its allowed answers up front: options by number, skills by comma-separated numbers or `a`, and confirmations by `1`, `2`, `y`, `yes`, `n`, or `no`. Invalid answers are re-asked; the third invalid answer exits 2.
+`NO_COLOR` disables SGR colour; `FORCE_COLOR=1` forces it and `FORCE_COLOR=0` disables it. `FORCE_COLOR` never selects the alternate screen. Inline errors start with `! `, so they read without colour. Human output uses one vocabulary: `on disk, not tracked`, `not installed`, `take over`, `saved copy`, `update skipped (your changes kept)`, `yours, never overwritten`, `not part of the skill, left alone`, `new version waiting` and `setup step to finish`; `·` joins the parts of a line and `... n more` is the only overflow marker. `--json` keeps the internal names (`unmanaged`, `absent`, `adopt`, `snapshot`, `held`, `pending`) and flag values. The numbered fallback is used when raw mode is unavailable, `TERM=dumb`, the terminal is smaller than 60 columns by 12 rows, `--no-tui` is passed, or `SKILLS_NO_TUI` is `1` or `true`. Each numbered prompt states its allowed answers up front: options by number, skills by comma-separated numbers or `a`, and confirmations by `1`, `2`, `y`, `yes`, `n`, or `no`. Invalid answers are re-asked; the third invalid answer exits 2.
 
 ## Sandboxes
 
@@ -108,7 +108,7 @@ Without `--json`, output is a human plan and result. Non-interactive phase lines
 - `1`: work pending, updates available, a skipped update, busy skip or setup step to finish.
 - `2`: a decision or flag is required, including configure without an example.
 - `3`: preflight, source, remote, fingerprint, disk or apply error; affected skills are rolled back.
-- `130`: interrupted; the current skill is rolled back and the lock is released.
+- `130`: stopped; the current skill is rolled back and the lock is released.
 
 ## Tests
 

@@ -1,7 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { renderComparison, renderPlan, renderResult, renderStatus, renderVersions } from "./output.mjs";
+import {
+  questionText, reasonText, renderComparison, renderPlan, renderResult, renderStatus, renderVersions, STATE_WORDS,
+} from "./output.mjs";
+import { setupOptions } from "./tui-prompter.mjs";
 import { joinContinuation, renderCommand, tokenize } from "./shell-command.mjs";
 
 const COMMAND = "claude mcp add --scope user orchestrate -- node 'a path/mcp.mjs' --harness claude-code";
@@ -46,7 +49,7 @@ test("renderComparison shares the installer notice and reports unavailable reaso
     ],
   });
   assert.match(output, /Installer 1\.1\.0 -> 1\.2\.0 available:/);
-  assert.match(output, /alpha: unavailable; Malformed metadata; skipped\./);
+  assert.match(output, /alpha: unavailable · Malformed metadata; skipped\./);
   assert.match(output, /beta: up to date \(v1\)/);
 });
 
@@ -189,7 +192,7 @@ test("renderPlan names held skills, deleted saved copies and an up-to-date plan"
   const held = renderPlan(planDocument([planSkill({
     action: "hold", state: "held", reason: "keep local files", snapshots: [], pending: null, extras: [], userOwned: [],
   })]));
-  assert.match(held, /alpha: update skipped \(update skipped, your changes kept\) · update skipped \(your changes kept\)/);
+  assert.match(held, /alpha: update skipped \(update skipped \(your changes kept\)\) · update skipped \(your changes kept\)/);
   const prune = renderPlan(planDocument([], { prune: { olderThanDays: 30, includePinned: false, candidates: [] } }));
   assert.match(prune, /Delete saved copies older than 30 days, not deleting those kept until you delete them/);
   assert.match(prune, /No saved copies match\./);
@@ -219,4 +222,38 @@ test("renderResult names a pending setup step to finish and a declined one", () 
   assert.match(renderResult(external("pending"), { columns: null }), /alpha: setup step to finish: register · d/);
   assert.match(renderResult(external("declined"), { columns: null }), /alpha: setup register: never ask again · d/);
   assert.match(renderResult(external("skipped"), { columns: null }), /alpha: setup register: skipped · d/);
+});
+
+test("R1 R3 R4 R9 display wording maps questions and reasons to glossary words", () => {
+  assert.equal(questionText("Skill is busy; update anyway?"), "Skill is busy · update anyway?");
+  assert.equal(questionText("snapshot required"), "saved copy required");
+  assert.equal(questionText("snapshot not found"), "saved copy not found");
+  assert.equal(questionText("unknown skill or snapshot"), "unknown skill or saved copy");
+  assert.equal(reasonText("linked"), "linked folder");
+  assert.equal(reasonText("busy"), "skill is busy");
+  assert.equal(reasonText("downgrade"), "older than the installed version");
+  assert.equal(reasonText("major upgrade"), "new major version");
+});
+
+test("R6 R7 status flags and the held state use glossary words", () => {
+  assert.equal(STATE_WORDS.held, "update skipped (your changes kept)");
+  const skill = {
+    name: "alpha", state: "clean", held: false, retired: true, edited: true, incomplete: true,
+    pendingSetup: [], version: { installed: "v1", source: "v1" }, snapshots: [],
+  };
+  const output = renderStatus({
+    target: "C:/skills", source: { commit: "abc" }, record: { status: "ok" }, skills: [skill], snapshotBytes: 0,
+  }, { env: { NO_COLOR: "1" }, stream: { isTTY: false } });
+  assert.match(output, /no longer offered, you edited it, install unfinished/);
+});
+
+test("R8 an interrupted item reads as stopped in human output only", () => {
+  const result = { results: [{ name: "beta", status: "interrupted", error: "Interrupted before apply." }], notices: [], exit: 130 };
+  assert.match(renderResult(result, { columns: null }), /beta: stopped · Stopped\. Nothing is left half-written\./);
+  assert.equal(result.results[0].error, "Interrupted before apply.");
+});
+
+test("R15 setupOptions takes the payload kind", () => {
+  assert.deepEqual(setupOptions("undo").map((option) => option.value), ["recheck", "leave", "cancel"]);
+  assert.deepEqual(setupOptions("external").map((option) => option.value), ["recheck", "skip", "decline"]);
 });

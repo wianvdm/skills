@@ -1,5 +1,5 @@
 import {
-  ACTION_LABELS, EXTRA_NOTE, NEW_VERSION_WAITING, reasonText, renderResult, renderStatus, resultVersion,
+  ACTION_LABELS, EXTRA_NOTE, NEW_VERSION_WAITING, reasonText, renderResult, resultErrorText, renderStatus, resultVersion,
   resultWord, savedCopiesText, savedCopyLine, SKILL_LABEL, STATE_WORDS, STOPPED_MESSAGE, YOURS_NOTE,
 } from "./output.mjs";
 import { sandboxSetupLines } from "./sandbox.mjs";
@@ -25,6 +25,7 @@ export const COMMAND_OPTIONS = [
 const SHORT_SHA_LENGTH = 7;
 const FULL_SHA_PATTERN = /^[0-9a-f]{40,64}$/;
 const NEEDS_INSTALLED = ["update", "remove", "configure"];
+const NEEDS_RECORD = ["check", ...NEEDS_INSTALLED];
 const NO_SAVED_COPIES = { short: "no saved copies", reason: "Restore needs a saved copy." };
 const NOTHING_INSTALLED = { short: "nothing installed", reason: "Install a skill first." };
 const STATE_SEPARATOR = " · ";
@@ -40,7 +41,7 @@ const FLOW_STEPS = {
   install: { Skills: 1, Decide: 2, Plan: 3, Confirm: 4, total: 4 },
   remove: { Skills: 1, Decide: 2, Plan: 3, Confirm: 4, total: 4 },
   update: { Versions: 1, Decide: null, Plan: 2, Confirm: 3, total: 3 },
-  restore: { Skills: 1, Snapshot: 2, Decide: null, Plan: 3, Confirm: 4, total: 4 },
+  restore: { Skills: 1, "Saved copy": 2, Decide: null, Plan: 3, Confirm: 4, total: 4 },
   configure: { Skill: 1, Done: 2, total: 2 },
   check: { Versions: 1, total: 1 },
 };
@@ -295,7 +296,7 @@ function planDetail(plan) {
 }
 
 function resultLine(item, plan) {
-  const suffix = `${resultVersion(item, plan)}${item.error ? ` · ${item.error}` : ""}`;
+  const suffix = `${resultVersion(item, plan)}${item.error ? ` · ${resultErrorText(item.error)}` : ""}`;
   if (item.status === "applied" && !item.error) return { text: `ok  ${item.name}  applied${suffix}`, tone: "ok" };
   if (item.status === "skipped") return { text: `skipped  ${item.name}${suffix}`, tone: "warn" };
   return { text: `error  ${item.name}  ${resultWord(item.status)}${suffix}`, tone: "error" };
@@ -340,8 +341,8 @@ export function setupQuestion(payload) {
   return `${label}: external setup is ${STATE_WORDS[payload.state] ?? payload.state}.`;
 }
 
-export function setupOptions(undo) {
-  if (undo) return [
+export function setupOptions(kind) {
+  if (kind === "undo") return [
     { value: "recheck", label: "I ran it, check again" },
     { value: "leave", label: "Leave it registered" },
     { value: "cancel", label: "Cancel" },
@@ -439,8 +440,9 @@ export function createTuiPrompter({ stdin, stdout, env, signal, onInterrupt }) {
 
   function commandUnavailable(command) {
     if (command === "restore" && context.hasSnapshots === false) return NO_SAVED_COPIES;
-    if (!NEEDS_INSTALLED.includes(command)) return null;
+    if (!NEEDS_RECORD.includes(command)) return null;
     if (context.recordProblem) return recordUnreadable(context.recordProblem);
+    if (!NEEDS_INSTALLED.includes(command)) return null;
     if (context.counts?.installed === 0) return NOTHING_INSTALLED;
     return null;
   }
@@ -526,9 +528,8 @@ export function createTuiPrompter({ stdin, stdout, env, signal, onInterrupt }) {
 
   async function ask(payload) {
     const lines = payloadLines(payload, stdout, env);
-    const undo = payload.kind === "undo";
     const question = setupQuestion(payload);
-    const options = setupOptions(undo);
+    const options = setupOptions(payload.kind);
     const stepName = `Setup · ${payload.setupIndex ?? 1} of ${payload.setupCount ?? 1} · ${payload.skill}/${payload.step.id}`;
     const header = activityHeader(stepName);
     const screen = {

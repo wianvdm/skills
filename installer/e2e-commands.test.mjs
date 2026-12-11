@@ -226,7 +226,7 @@ test("update skips a managed skill missing remotely and plans the remaining chan
   assert.match(beta.reason, /No version is available/);
   const human = run(box, ["update", "--remote", box.url]);
   assert.equal(human.status, 1, human.stderr);
-  assert.match(human.stdout, /beta: unavailable; No version is available/);
+  assert.match(human.stdout, /beta: unavailable · No version is available/);
 
   const applied = run(box, ["update", "--remote", box.url, "--apply", "--json"]);
   assert.equal(applied.status, 0, applied.stderr);
@@ -252,7 +252,7 @@ test("update reports malformed remote metadata as unavailable and plans other sk
   assert.ok(alpha.reason.includes(alpha.error));
   const human = run(box, ["update", "--remote", box.url]);
   assert.equal(human.status, 1, human.stderr);
-  assert.match(human.stdout, /alpha: unavailable;/);
+  assert.match(human.stdout, /alpha: unavailable · /);
 
   const applied = run(box, ["update", "--remote", box.url, "--apply", "--json"]);
   assert.equal(applied.status, 0, applied.stderr);

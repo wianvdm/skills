@@ -514,23 +514,22 @@ function latestFrame(text) {
   return text().split("\x1b[H\x1b[2J").at(-1);
 }
 
-test("P2 a disabled skill reason sits on its own line and is never clipped at 60 columns", async (t) => {
+test("P2 a disabled skill reason is never clipped at 60 columns and focus starts on the first enabled skill", async (t) => {
   const { stdin, stdout, prompter, text } = fixture(t);
   stdout.columns = 60;
   stdout.rows = 24;
   const selected = prompter.selectSkills([
     {
       name: "commit", version: "v1.0.0", state: "unmanaged", action: "skip",
-      hints: ["protected presets/**"], disabled: true, disabledReason: "not installed by this tool",
+      hints: [], disabled: true, disabledReason: "not installed by this tool",
     },
     { name: "council", version: "v1.0.0", state: "clean", action: "update", hints: [] },
   ]);
   await delay(SETTLE_MS);
   const frame = latestFrame(text);
-  assert.match(frame, /\n> \[ \] commit {3}v1\.0\.0 {3}not installed by this tool\n/);
-  assert.match(frame, /\n {4}protected presets\/\*\*\n/);
+  assert.match(frame, /\n {2}\[ \] commit {3}v1\.0\.0 {3}not installed by this tool\n/);
+  assert.match(frame, /\n> \[ \] council/);
   assert.doesNotMatch(frame.split("up/down move")[0], /\.\.\./);
-  await press(stdin, "\x1b[B");
   await press(stdin, " ");
   await press(stdin, "\r");
   assert.deepEqual(await selected, { all: false, names: ["council"] });
@@ -863,7 +862,7 @@ test("item 14 a damaged install record is named instead of reading as nothing in
   assert.match(frame, /Update {5}record unreadable/);
   assert.match(frame, /Remove {5}record unreadable/);
   assert.match(frame, /Configure {2}record unreadable/);
-  assert.match(frame, /Check {6}Look for newer versions/);
+  assert.match(frame, /Check {6}record unreadable/);
   assert.doesNotMatch(frame, /nothing installed|0 installed/);
   await press(stdin, "\r");
   assert.equal(await command, "status");
@@ -916,9 +915,9 @@ test("item 13 the Configure and Restore pickers carry their own step name, not D
   await press(stdin, "\r");
   assert.equal(await skill, "alpha");
   prompter.setContext({ command: "restore" });
-  const snapshot = prompter.choose("Choose a saved copy to restore.", ["alpha/1"], { initial: "alpha/1", stepName: "Snapshot" });
+  const snapshot = prompter.choose("Choose a saved copy to restore.", ["alpha/1"], { initial: "alpha/1", stepName: "Saved copy" });
   await delay(SETTLE_MS);
-  assert.match(latestFrame(text), /Restore · step 2 of 4 · Snapshot\n[^\n]*\nSnapshot\n/);
+  assert.match(latestFrame(text), /Restore · step 2 of 4 · Saved copy\n[^\n]*\nSaved copy\n/);
   assert.doesNotMatch(latestFrame(text), /Decisions/);
   await press(stdin, "\r");
   assert.equal(await snapshot, "alpha/1");

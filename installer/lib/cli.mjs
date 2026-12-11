@@ -368,7 +368,7 @@ function skillAction(skill, command) {
   if (command === "restore") return "restore saved copy";
   if (skill.state === "absent") return "install";
   if (skill.state === "unmanaged") return "you decide";
-  if (skill.state === "retired") return "keep; remove separately";
+  if (skill.state === "retired") return "keep · remove separately";
   if (skill.state === "held") return "update skipped";
   if (skill.state === "invalid") return "skip invalid source";
   return "update";
@@ -1063,7 +1063,7 @@ async function chooseInteractiveSnapshot({ flags, target, prompter, previous }) 
     label: `${snapshot.skill}/${snapshot.id}`,
     consequence: `${snapshot.created_at} · ${snapshot.bytes} bytes${snapshot.pinned ? ` · ${KEPT_COPY_NOTE}` : ""}`,
   }));
-  return prompter.choose("Choose a saved copy to restore.", ids, { initial: previous ?? ids[0].value, stepName: "Snapshot" });
+  return prompter.choose("Choose a saved copy to restore.", ids, { initial: previous ?? ids[0].value, stepName: "Saved copy" });
 }
 
 async function reportCommandResult({ interactive, reporter, prompter, plan, result, externalChanged = false }) {
@@ -1447,7 +1447,7 @@ export async function main(argv = process.argv.slice(2), options = {}) {
       const prompterSettings = {
         ...prompterOptions, stdin, stdout, env, signal: controller.signal, onInterrupt: abort,
       };
-      const plainRequested = parsed.flags.noTui || NO_TUI_VALUES.includes(env.SKILLS_NO_TUI);
+      const plainRequested = parsed.flags.noTui || NO_TUI_VALUES.includes(env.SKILLS_NO_TUI?.toLowerCase());
       const useTui = !parsed.flags.json && !plainRequested && tuiSupported({ env, stdin, stdout });
       prompter = useTui ? createTuiPrompter(prompterSettings) : createPrompter(prompterSettings);
       if (prompter.isTui) reporter.deferOutput(prompter.deferOutput);

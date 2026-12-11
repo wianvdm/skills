@@ -63,9 +63,6 @@ const QUESTION_WORDS = new Map([
   ["Remove requires a managed skill", "Remove requires a skill installed by this tool"],
   ["Convert the linked folder to a managed copy?", "Replace the linked folder with a copy installed by this tool?"],
   ["Choose a snapshot", "Choose a saved copy"],
-  ["snapshot required", "saved copy required"],
-  ["snapshot not found", "saved copy not found"],
-  ["unknown skill or snapshot", "unknown skill or saved copy"],
   ["Leave external setup registered while removing managed files?", "Leave external setup registered while removing the files this tool installed?"],
 ]);
 const SAVED_COPY_SOURCE_WORDS = { [SKILL_LABEL.toLowerCase()]: "your files", pending: `the ${NEW_VERSION_WAITING}` };
@@ -82,14 +79,14 @@ export function reasonText(reason) {
 }
 
 export function skillHeading(name, action, state, reason) {
-  const shown = state.startsWith(action) ? state : `${action} (${state})`;
+  const shown = state === action || state.startsWith(`${action} `) ? state : `${action} (${state})`;
   const repeats = new Set([action, state, shown]);
   const reasons = reasonText(reason).split(" · ").filter((part) => !repeats.has(part));
   return [`${name}: ${shown}`, ...reasons].join(" · ");
 }
 
 export function questionText(question) {
-  return (QUESTION_WORDS.get(question) ?? question).replaceAll("; ", " · ");
+  return (QUESTION_WORDS.get(question) ?? REASON_WORDS.get(question) ?? question).replaceAll("; ", " · ");
 }
 
 export function resultErrorText(error) {

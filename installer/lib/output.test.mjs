@@ -203,6 +203,13 @@ test("renderPlan names held skills, deleted saved copies and an up-to-date plan"
   assert.match(deleted, /deleted saved copy alpha\/1/);
 });
 
+test("renderPlan keeps the action when the state only shares its first letters", () => {
+  const output = renderPlan(planDocument([planSkill({
+    action: "install", state: "clean", reason: "apply released files", snapshots: [], pending: null, extras: [], userOwned: [],
+  })]));
+  assert.match(output, /^alpha: install \(installed\) · apply the source files$/m);
+});
+
 test("renderStatus names states, flags and saved copies in glossary words", () => {
   const skill = {
     name: "alpha", state: "unmanaged", held: true, retired: false, edited: false, incomplete: false,

@@ -24,8 +24,8 @@
       "type": "check",
       "kind": "path-exists",
       "path": "{target}/overseer/hooks/guard.mjs",
-      "expect": "{home}/.claude/skills/overseer/hooks/guard.mjs",
-      "description": "The hook in SKILL.md hardcodes $HOME/.claude/skills/overseer/hooks/guard.mjs; the guard is silently off unless that path is this target's guard"
+      "expect": "{configDir}/skills/overseer/hooks/guard.mjs",
+      "description": "The hook in SKILL.md runs $CLAUDE_CONFIG_DIR (else $HOME/.claude)/skills/overseer/hooks/guard.mjs; the guard is silently off unless that path is this target's guard"
     },
     {
       "id": "node-on-path",

@@ -327,9 +327,9 @@ async function runRemoveSetup({ skill, setup, sourceSkill, entry, context, ask }
   return { requires: [], checks: [], external, declined: {}, applied: {}, exit };
 }
 
-function installedSetupChecks({ entry, target, configDir, home, env }) {
+function installedSetupChecks({ entry, target, home, env }) {
   const setup = { ...defaultSetup(), steps: entry?.setup?.checks ?? [] };
-  return runCheckSteps({ setup, target, configDir, home, env });
+  return runCheckSteps({ setup, target, home, env });
 }
 
 export async function runSetup({ skill, sourceSkill, entry, mode, target, configDir, env = process.env, ask = null, now = new Date() }) {
@@ -338,10 +338,10 @@ export async function runSetup({ skill, sourceSkill, entry, mode, target, config
   const context = { skill, target, configDir, home, env };
   if (mode === "remove") return runRemoveSetup({ skill, setup, sourceSkill, entry, context, ask });
   if (mode === "held") {
-    const heldChecks = installedSetupChecks({ entry, target, configDir, home, env });
+    const heldChecks = installedSetupChecks({ entry, target, home, env });
     return { requires: [], checks: heldChecks, external: [], declined: {}, applied: {}, exit: EXIT_DONE };
   }
-  const checks = runCheckSteps({ setup, target, configDir, home, env });
+  const checks = runCheckSteps({ setup, target, home, env });
   const requires = checkRequires({ setup, env });
   const { external, applied, declined } = await runExternalSteps({ skill, setup, entry, context, ask, now });
   return { requires, checks, external, declined, applied, exit: pendingExit(external) };

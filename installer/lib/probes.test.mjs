@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 
 import { makeSandbox } from "../test-support.mjs";
 import { checkRequires, findCommand, runBusyProbes, runCheckSteps } from "./probes.mjs";
+import { resolveTarget } from "../targets/claude-code.mjs";
 import { defaultSetup } from "./setup-schema.mjs";
 
 const MANIFESTS_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "skills");
@@ -210,19 +211,51 @@ test("runCheckSteps: overseer guard resolves when the target is the default prof
     const bin = join(sandbox.root, "bin");
     installFakeCommand(bin, "node");
     const env = { PATH: bin, PATHEXT: ".CMD" };
-    const results = runCheckSteps({ setup: loadSetup("overseer"), target: sandbox.target, configDir: sandbox.configDir, home: sandbox.home, env });
+    const results = runCheckSteps({ setup: loadSetup("overseer"), target: sandbox.target, home: sandbox.home, env });
     assert.deepEqual(results.map(({ id, ok }) => ({ id, ok })), [{ id: "guard-path", ok: true }, { id: "node-on-path", ok: true }]);
   });
 });
 
-test("runCheckSteps: another profile fails the guard check because the hook path never reaches it", () => {
+function writeGuard(skillsDir) {
+  const guard = join(skillsDir, "overseer", "hooks", "guard.mjs");
+  mkdirSync(dirname(guard), { recursive: true });
+  writeFileSync(guard, "");
+}
+
+function guardCheckFor({ sandbox, configDir, targetFlag }) {
+  const env = { PATH: "", CLAUDE_CONFIG_DIR: configDir, HOME: sandbox.home, USERPROFILE: sandbox.home };
+  const resolved = resolveTarget({ targetFlag, env });
+  const [guardCheck] = runCheckSteps({ setup: loadSetup("overseer"), target: resolved.skillsDir, home: sandbox.home, env });
+  return guardCheck;
+}
+
+test("runCheckSteps: CLAUDE_CONFIG_DIR with the default target passes the guard check", () => {
   withSandbox((sandbox) => {
-    const otherConfig = join(sandbox.home, ".claude-personal");
-    const otherTarget = join(otherConfig, "skills");
-    const guard = join(otherTarget, "overseer", "hooks", "guard.mjs");
-    mkdirSync(dirname(guard), { recursive: true });
-    writeFileSync(guard, "");
-    const [guardCheck] = runCheckSteps({ setup: loadSetup("overseer"), target: otherTarget, configDir: otherConfig, home: sandbox.home, env: { PATH: "" } });
+    const configDir = join(sandbox.root, "cfg");
+    writeGuard(join(configDir, "skills"));
+    assert.equal(guardCheckFor({ sandbox, configDir }).ok, true);
+  });
+});
+
+test("runCheckSteps: an explicit target outside CLAUDE_CONFIG_DIR fails the guard check", () => {
+  withSandbox((sandbox) => {
+    const configDir = join(sandbox.root, "cfg");
+    const outsideTarget = join(sandbox.root, "elsewhere", "skills");
+    writeGuard(join(configDir, "skills"));
+    writeGuard(outsideTarget);
+    const guardCheck = guardCheckFor({ sandbox, configDir, targetFlag: outsideTarget });
+    assert.equal(guardCheck.ok, false);
+    assert.match(guardCheck.detail, /different file/);
+  });
+});
+
+test("runCheckSteps: an explicit target outside the default config dir fails the guard check", () => {
+  withSandbox((sandbox) => {
+    const outsideTarget = join(sandbox.root, "elsewhere", "skills");
+    writeGuard(outsideTarget);
+    const [guardCheck] = runCheckSteps({
+      setup: loadSetup("overseer"), target: outsideTarget, home: sandbox.home, env: { PATH: "", HOME: sandbox.home, USERPROFILE: sandbox.home },
+    });
     assert.equal(guardCheck.ok, false);
     assert.match(guardCheck.detail, /does not exist/);
   });
@@ -238,17 +271,17 @@ test("runCheckSteps: a different guard behind the hook path fails, a missing tar
       writeFileSync(file, "");
     }
     const setup = loadSetup("overseer");
-    const different = runCheckSteps({ setup, target: otherTarget, configDir: dirname(otherTarget), home: sandbox.home, env: { PATH: "" } });
+    const different = runCheckSteps({ setup, target: otherTarget, home: sandbox.home, env: { PATH: "" } });
     assert.equal(different[0].ok, false);
     assert.match(different[0].detail, /different file/);
     assert.equal(different[1].ok, false);
     assert.match(different[1].detail, /not found on PATH/);
-    const missing = runCheckSteps({ setup, target: join(sandbox.root, "nowhere"), configDir: sandbox.configDir, home: sandbox.home, env: { PATH: "" } });
+    const missing = runCheckSteps({ setup, target: join(sandbox.root, "nowhere"), home: sandbox.home, env: { PATH: "" } });
     assert.equal(missing[0].ok, false);
   });
 });
 
 test("runCheckSteps ignores external steps", () => {
   const setup = loadSetup("orchestrate");
-  assert.deepEqual(runCheckSteps({ setup, target: "t", configDir: "c", home: "h", env: {} }), []);
+  assert.deepEqual(runCheckSteps({ setup, target: "t", home: "h", env: {} }), []);
 });

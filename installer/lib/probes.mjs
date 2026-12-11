@@ -246,8 +246,9 @@ function runCommandCheck({ step, env }) {
   return { id: step.id, ok: found !== null, detail: found ?? `${step.name} not found on PATH` };
 }
 
-export function runCheckSteps({ setup, target, configDir, home, env = process.env }) {
+export function runCheckSteps({ setup, target, home, env = process.env }) {
   const steps = (setup?.steps ?? []).filter((step) => step.type === "check");
+  const configDir = resolve(env.CLAUDE_CONFIG_DIR || join(home, ".claude"));
   const context = { target, configDir, home };
   return steps.map((step) => (step.kind === "path-exists" ? runPathExistsCheck({ step, context }) : runCommandCheck({ step, env })));
 }

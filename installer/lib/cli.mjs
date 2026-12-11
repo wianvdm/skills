@@ -573,7 +573,7 @@ function recordDecision({ skill, answer, currentDecisions }) {
   return booleanDecision && !value;
 }
 
-async function recordInteractiveDecision({ skill, prompter, currentDecisions, position, total, remaining }) {
+async function recordInteractiveDecision({ skill, prompter, currentDecisions, position, total, remaining, preselected }) {
   const options = skill.needs.options.map((option) => ({
     value: option,
     label: `${decisionLabel(skill, option)}${option === skill.needs.default ? " (default)" : ""}`,
@@ -588,7 +588,7 @@ async function recordInteractiveDecision({ skill, prompter, currentDecisions, po
   }
   const question = decisionQuestion(skill);
   const answer = await prompter.choose(prompter.isTui ? question : `${skill.name}: ${question}`, options, {
-    initial: skill.needs.default,
+    initial: preselected ?? skill.needs.default,
     title: `Decision ${position} of ${total} · ${skill.name}`,
     lines: decisionLines(skill),
     repeatCount: remaining,
@@ -618,34 +618,64 @@ function applyRepeatedAnswer({ skills, answer, currentDecisions, declinedNames }
   }
 }
 
-async function resolveInteractiveDecisions({ plan, prompter, rebuild, decisions }) {
-  let current = plan;
-  let answered = 0;
-  const declinedNames = new Set();
-  const currentDecisions = structuredClone(decisions);
-  currentDecisions.perSkill = {};
+function decisionCheckpoint(state) {
+  return {
+    perSkill: structuredClone(state.currentDecisions.perSkill),
+    declined: [...state.declinedNames],
+    answered: state.answered,
+  };
+}
+
+function restoreCheckpoint({ state, checkpoint, rebuild }) {
+  state.currentDecisions.perSkill = structuredClone(checkpoint.perSkill);
+  state.declinedNames = new Set(checkpoint.declined);
+  state.answered = checkpoint.answered;
+  state.current = skipDeclinedGates(rebuild(state.currentDecisions), state.declinedNames);
+}
+
+async function resolveInteractiveDecisions({ plan, prompter, rebuild, decisions, history }) {
+  const state = { current: plan, answered: 0, declinedNames: new Set(), currentDecisions: structuredClone(decisions) };
+  state.currentDecisions.perSkill = {};
+  let preselected;
+  const reopened = history.pop();
+  if (reopened) {
+    restoreCheckpoint({ state, checkpoint: reopened, rebuild });
+    preselected = reopened.answer;
+  }
   const maxAttempts = Math.max(1, plan.skills.length * DECISION_ATTEMPTS_PER_SKILL);
-  for (let attempts = 0; attempts < maxAttempts; attempts += 1) {
-    const pending = current.skills.filter((skill) => skill.needs && decisionKey(skill.needs.flag));
-    if (pending.length === 0) return current;
+  let attempts = 0;
+  while (attempts < maxAttempts) {
+    const pending = state.current.skills.filter((skill) => skill.needs && decisionKey(skill.needs.flag));
+    if (pending.length === 0) return state.current;
     const skill = pending[0];
     const repeatable = ["--adopt", "--on-conflict"].includes(skill.needs.flag);
     const repeated = repeatable ? pending.slice(1).filter((candidate) => candidate.needs.flag === skill.needs.flag) : [];
+    const checkpoint = decisionCheckpoint(state);
     const outcome = await recordInteractiveDecision({
-      skill, prompter, currentDecisions,
-      position: answered + 1, total: answered + pending.length, remaining: repeated.length,
+      skill, prompter, currentDecisions: state.currentDecisions, preselected,
+      position: state.answered + 1, total: state.answered + pending.length, remaining: repeated.length,
     });
-    if (outcome.back) return BACK;
-    answered += 1;
-    if (outcome.declined) declinedNames.add(skill.name.toLowerCase());
-    if (outcome.repeat) {
-      applyRepeatedAnswer({ skills: repeated, answer: outcome.answer, currentDecisions, declinedNames });
-      answered += repeated.length;
+    preselected = undefined;
+    if (outcome.back) {
+      const previous = history.pop();
+      if (!previous) return BACK;
+      restoreCheckpoint({ state, checkpoint: previous, rebuild });
+      preselected = previous.answer;
+      continue;
     }
-    current = rebuild(currentDecisions);
-    current = skipDeclinedGates(current, declinedNames);
+    attempts += 1;
+    history.push({ ...checkpoint, answer: outcome.answer });
+    state.answered += 1;
+    if (outcome.declined) state.declinedNames.add(skill.name.toLowerCase());
+    if (outcome.repeat) {
+      applyRepeatedAnswer({
+        skills: repeated, answer: outcome.answer, currentDecisions: state.currentDecisions, declinedNames: state.declinedNames,
+      });
+      state.answered += repeated.length;
+    }
+    state.current = skipDeclinedGates(rebuild(state.currentDecisions), state.declinedNames);
   }
-  return current;
+  return state.current;
 }
 
 function reportUnknownSkills(plan, context, reporter) {
@@ -1014,7 +1044,7 @@ async function runConfigure({ flags, env, cwd, reporter, prompter, interactive }
   return outcome.exit;
 }
 
-async function chooseInteractiveSnapshot({ flags, target, prompter }) {
+async function chooseInteractiveSnapshot({ flags, target, prompter, previous }) {
   if (flags.snapshot) return flags.snapshot;
   const snapshots = listSnapshots(target.stateDir);
   if (!snapshots.length) return undefined;
@@ -1023,7 +1053,7 @@ async function chooseInteractiveSnapshot({ flags, target, prompter }) {
     label: `${snapshot.skill}/${snapshot.id}`,
     consequence: `${snapshot.created_at}; ${snapshot.pinned ? "pinned" : "unpinned"}; ${snapshot.bytes} bytes`,
   }));
-  return prompter.choose("Choose a snapshot to restore.", ids, { initial: ids[0].value, stepName: "Snapshot" });
+  return prompter.choose("Choose a snapshot to restore.", ids, { initial: previous ?? ids[0].value, stepName: "Snapshot" });
 }
 
 async function reportCommandResult({ interactive, reporter, prompter, plan, result, externalChanged = false }) {
@@ -1147,28 +1177,41 @@ async function runWriteCommand(options) {
     }
     if (flags.prune) return await runPrune({ context, flags, interactive, prompter, reporter });
     let previousSelection = null;
+    let previousSnapshot;
+    let selection;
+    let resumeAtSnapshot = false;
     selectionLoop: while (true) {
-      const selection = await selectionFrom({
-        flags, interactive, prompter, scan: context.scan, command, previousSelection,
-      });
-      if (selection === BACK) return BACK;
-      previousSelection = selection;
+      if (!resumeAtSnapshot) {
+        selection = await selectionFrom({
+          flags, interactive, prompter, scan: context.scan, command, previousSelection,
+        });
+        if (selection === BACK) return BACK;
+        previousSelection = selection;
+      }
+      resumeAtSnapshot = false;
       if (command === "remove" && !interactive && selection === null) {
         throw new CliError(2, "remove requires --skill or --all.");
       }
+      const pickedSnapshot = command === "restore" && !flags.snapshot;
+      let planFlags = flags;
       if (command === "restore") {
-        const snapshot = await chooseInteractiveSnapshot({ flags, target, prompter });
+        const snapshot = await chooseInteractiveSnapshot({ flags, target, prompter, previous: previousSnapshot });
         if (snapshot === BACK) continue;
-        flags = { ...flags, snapshot };
+        previousSnapshot = snapshot;
+        planFlags = { ...flags, snapshot };
       }
-      const busy = busyResults({ command, flags, selection, context, env, cwd });
-      const rebuild = (decisions) => makePlan({ command, context, selection, flags, busy, decisions });
+      const busy = busyResults({ command, flags: planFlags, selection, context, env, cwd });
+      const rebuild = (decisions) => makePlan({ command, context, selection, flags: planFlags, busy, decisions });
       const decisions = decisionsFrom(flags);
+      const decisionHistory = [];
       decisionLoop: while (true) {
         let plan = rebuild(decisions);
         const hadDecisions = plan.skills.some((skill) => skill.needs && decisionKey(skill.needs.flag));
-        if (interactive) plan = await resolveInteractiveDecisions({ plan, prompter, rebuild, decisions });
-        if (plan === BACK) continue selectionLoop;
+        if (interactive) plan = await resolveInteractiveDecisions({ plan, prompter, rebuild, decisions, history: decisionHistory });
+        if (plan === BACK) {
+          resumeAtSnapshot = pickedSnapshot;
+          continue selectionLoop;
+        }
         reportUnknownSkills(plan, context, reporter);
         verifyPlanId(plan, flags);
         if (!interactive && !flags.apply) {
@@ -1187,8 +1230,9 @@ async function runWriteCommand(options) {
             const returnToPicker = ["install", "remove", "restore"].includes(command);
             const answer = await prompter.showBlocked(blockedLines(plan), { returnToPicker });
             if (answer === "quit" || !returnToPicker) return 2;
-            flags = { ...flags, skill: undefined, all: false, snapshot: undefined };
+            flags = { ...flags, skill: undefined, all: false };
             previousSelection = null;
+            previousSnapshot = undefined;
             continue selectionLoop;
           }
           reporter.plan(plan);
@@ -1205,6 +1249,7 @@ async function runWriteCommand(options) {
           const reviewed = await prompter.reviewPlan(plan);
           if (reviewed === BACK) {
             if (hadDecisions) continue decisionLoop;
+            resumeAtSnapshot = pickedSnapshot;
             continue selectionLoop;
           }
           if (!plannedWork && !setupOnly) {

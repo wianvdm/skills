@@ -17,6 +17,7 @@ const SETTLE_MS = 60;
 const WAIT_TIMEOUT_MS = 5000;
 const INTERRUPTED_EXIT = 130;
 const DOWN = "\x1b[B";
+const UP = "\x1b[A";
 const ENTER = "\r";
 const ESC = "\x1b";
 const CTRL_C = "\x03";
@@ -927,4 +928,147 @@ test("install.mjs sandbox creates an isolated target for its subcommand", async 
   assert.equal(status.sandbox.env.CLAUDE_CONFIG_DIR, path.dirname(status.target));
   assert.ok(status.target.startsWith(tmpRoot), status.target);
   assert.equal(fs.existsSync(path.join(box.target, ".skills-install.json")), false);
+});
+
+const ALPHA_SAVE = "> Save my copy, then install v1.0.0";
+
+async function twoAdoptionFixture(t) {
+  const fixtureValue = await fixture(t, {
+    alpha: { version: "v1.0.0", files: { "a.txt": "alpha" } },
+    beta: { version: "v1.0.0", files: { "b.txt": "beta" } },
+  });
+  const { box } = fixtureValue;
+  for (const [name, file] of [["alpha", "a.txt"], ["beta", "b.txt"]]) {
+    write(box.target, `${name}/SKILL.md`, read(box.repo, `skills/${name}/SKILL.md`));
+    write(box.target, `${name}/${file}`, `${name} mine`);
+  }
+  return fixtureValue;
+}
+
+test("item 11 escape on decision 2 returns to decision 1 with its answer kept", async (t) => {
+  const { run } = await twoAdoptionFixture(t);
+  const result = await drive(run, ["install", "--all"], [
+    { text: "Decision 1 of 2 · alpha", key: UP },
+    { text: ALPHA_SAVE, key: ENTER },
+    { text: "Decision 2 of 2 · beta", key: ESC },
+    { text: ALPHA_SAVE, key: ENTER },
+    { text: "Decision 2 of 2 · beta", key: "q" },
+  ]);
+  assert.equal(result.exit, INTERRUPTED_EXIT, result.stderr);
+  assert.doesNotMatch(result.output, /Select at least one skill/);
+  assertRestored(result);
+});
+
+test("item 11 escape on the first decision still returns to the picker", async (t) => {
+  const { run } = await twoAdoptionFixture(t);
+  const result = await drive(run, ["install"], [
+    { text: "Select at least one skill.", key: "a" },
+    { text: "[x] alpha", key: ENTER },
+    { text: "Decision 1 of 2 · alpha", key: ESC },
+    { text: "Select at least one skill.", key: "q" },
+  ]);
+  assert.equal(result.exit, INTERRUPTED_EXIT, result.stderr);
+  assertRestored(result);
+});
+
+test("item 11 escape from Plan review returns to the last decision with its answer kept", async (t) => {
+  const { box, run } = await adoptionFixture(t);
+  const result = await drive(run, ["install", "--all"], [
+    { text: "Decision 1 of 1 · alpha", key: UP },
+    { text: ALPHA_SAVE, key: ENTER },
+    { text: "Plan review", key: ESC },
+    { text: ALPHA_SAVE, key: ENTER },
+    { text: "Plan review", key: "q" },
+  ]);
+  assert.equal(result.exit, INTERRUPTED_EXIT, result.stderr);
+  assert.equal(read(box.target, "alpha/a.txt"), "mine");
+  assertRestored(result);
+});
+
+test("item 11 a decision answered again after going back replaces the earlier one", async (t) => {
+  const { box, run } = await twoAdoptionFixture(t);
+  const result = await drive(run, ["install", "--all"], [
+    { text: "Decision 1 of 2 · alpha", key: UP },
+    { text: ALPHA_SAVE, key: ENTER },
+    { text: "Decision 2 of 2 · beta", key: ESC },
+    { text: ALPHA_SAVE, key: DOWN },
+    { text: "> Leave it as it is", key: ENTER },
+    { text: "Decision 2 of 2 · beta", key: UP },
+    { text: "> Save my copy, then install v1.0.0", key: ENTER },
+    { text: "Plan review", key: ENTER },
+    { text: "Apply this plan to", key: "y" },
+  ]);
+  assert.equal(result.exit, 1, result.stderr);
+  assert.equal(read(box.target, "alpha/a.txt"), "alpha mine");
+  assert.equal(read(box.target, "beta/b.txt"), "beta");
+});
+
+function restoreFixture(t) {
+  return fixture(t).then(async (value) => {
+    const { box, run } = value;
+    assert.equal((await run(["install", "--all", "--apply"])).exit, 0);
+    const ids = [];
+    for (const [index, content] of ["first", "second"].entries()) {
+      write(box.target, "alpha/a.txt", content);
+      const { id } = createSnapshot({
+        stateDir: box.stateDir, skill: "alpha", fromDir: path.join(box.target, "alpha"),
+        files: ["SKILL.md", "a.txt"], pinned: true, version: "v1.0.0", reason: "item 11",
+        now: new Date(Date.UTC(2026, 0, 1 + index)),
+      });
+      ids.push(id);
+    }
+    write(box.target, "alpha/a.txt", "a");
+    return { ...value, ids };
+  });
+}
+
+test("item 11 escape from the Restore review returns to the snapshot picker with the pick kept", async (t) => {
+  const { box, run, ids } = await restoreFixture(t);
+  const older = `> alpha/${ids[0]}`;
+  const result = await drive(run, ["restore"], [
+    { text: "Select at least one skill.", key: "a" },
+    { text: "[x] alpha", key: ENTER },
+    { text: "Choose a snapshot to restore.", key: DOWN },
+    { text: older, key: ENTER },
+    { text: "Plan review", key: ESC },
+    { text: older, key: "q" },
+  ]);
+  assert.equal(result.exit, INTERRUPTED_EXIT, result.stderr);
+  assert.equal(read(box.target, "alpha/a.txt"), "a");
+  assertRestored(result);
+});
+
+test("item 11 escape from the snapshot picker returns to the skill picker", async (t) => {
+  const { run } = await restoreFixture(t);
+  const result = await drive(run, ["restore"], [
+    { text: "Select at least one skill.", key: "a" },
+    { text: "[x] alpha", key: ENTER },
+    { text: "Choose a snapshot to restore.", key: ESC },
+    { text: "Select at least one skill.", key: "q" },
+  ]);
+  assert.equal(result.exit, INTERRUPTED_EXIT, result.stderr);
+  assertRestored(result);
+});
+
+test("item 11 a menu-chosen Restore starts from the snapshot picker again after backing out", async (t) => {
+  const { run, ids } = await restoreFixture(t);
+  const toRestore = Array.from({ length: 5 }, () => ({ text: "Choose a command.", key: DOWN }));
+  const result = await drive(run, [], [
+    ...toRestore,
+    { text: "Choose a command.", key: ENTER },
+    { text: "Select at least one skill.", key: "a" },
+    { text: "[x] alpha", key: ENTER },
+    { text: "Choose a snapshot to restore.", key: DOWN },
+    { text: `> alpha/${ids[0]}`, key: ENTER },
+    { text: "Plan review", key: ESC },
+    { text: `> alpha/${ids[0]}`, key: ESC },
+    { text: "Select at least one skill.", key: ESC },
+    ...toRestore,
+    { text: "Choose a command.", key: ENTER },
+    { text: "Restore · step 1 of 4 · Skills", key: "a" },
+    { text: "[x] alpha", key: ENTER },
+    { text: `> alpha/${ids[1]}`, key: "q" },
+  ]);
+  assert.equal(result.exit, INTERRUPTED_EXIT, result.stderr);
+  assertRestored(result);
 });

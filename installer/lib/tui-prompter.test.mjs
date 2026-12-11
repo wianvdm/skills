@@ -144,13 +144,74 @@ test("review opens with a totals sentence and an aligned table of non-zero count
   assert.match(lines[totals], /3 files written, 1 copy saved/);
   const header = lines.findIndex((line) => /^Skill\s+Action\s+Version\s+Files$/.test(line.trim()));
   assert.ok(header > totals, lines.join("\n"));
-  assert.match(lines[header + 1], /alpha\s+install\s+none -> none\s+\+1 new, ~1 replaced, copy saved/);
-  assert.match(lines[header + 2], /council\s+take over\s+none -> none\s+\+1 new$/);
+  assert.match(lines[header + 1], /alpha\s+install\s+none -> none\s+\+1 ~1 · copy saved/);
+  assert.match(lines[header + 2], /council\s+take over\s+none -> none\s+\+1$/);
   assert.equal(lines[header + 1].indexOf("install"), lines[header + 2].indexOf("take over"));
   assert.equal(lines[header + 1].indexOf("none ->"), lines[header + 2].indexOf("none ->"));
   assert.match(lines.join("\n"), /Nothing is written until you confirm\./);
   assert.doesNotMatch(lines.join("\n"), /-0|delete 0|keep \d|pending \d|scroll/);
   for (const line of lines) assert.ok(line.length <= 80, line);
+});
+
+test("review keeps the longest real skill row whole at 80 columns", async (t) => {
+  const { stdin, stdout, prompter, text } = fixture(t);
+  stdout.columns = 80;
+  const heavy = {
+    ...plan().skills[0],
+    name: "wian-skills-setup",
+    action: "adopt",
+    version: { from: "v1.0.0", to: "v1.1.0" },
+    ops: [
+      { op: "create", path: "a" }, { op: "create", path: "b" },
+      { op: "replace", path: "c" }, { op: "replace", path: "d" }, { op: "replace", path: "e" },
+      { op: "delete", path: "f" },
+    ],
+    pending: null,
+  };
+  const reviewed = prompter.reviewPlan({ ...plan(), skills: [heavy] });
+  await press(stdin, "\r");
+  await reviewed;
+  const lines = lastFrame(text).split("\n");
+  const row = lines.find((line) => line.includes("wian-skills-setup"));
+  assert.match(row, /take over\s+v1\.0\.0 -> v1\.1\.0\s+\+2 ~3 -1 · copy saved$/);
+  for (const line of lines) assert.ok(line.length <= 80, line);
+});
+
+test("review and confirm label action none as leave", async (t) => {
+  const { stdin, prompter, text } = fixture(t);
+  prompter.setContext({ command: "install" });
+  const idle = { ...plan().skills[0], action: "none", ops: [], snapshots: [], pending: null };
+  const idlePlan = { ...plan(), skills: [idle] };
+  const reviewed = prompter.reviewPlan(idlePlan);
+  await press(stdin, "\r");
+  await reviewed;
+  assert.match(lastFrame(text), /alpha\s+leave\s/);
+  const confirmed = prompter.confirm("Apply this plan?", { plan: idlePlan });
+  await press(stdin, "n");
+  await confirmed;
+  const frame = lastFrame(text);
+  assert.match(frame, /leave\s+alpha/);
+  assert.doesNotMatch(frame, /none\s+alpha/);
+});
+
+test("rename operations count in the review totals, row and confirm line", async (t) => {
+  const { stdin, prompter, text } = fixture(t);
+  prompter.setContext({ command: "install" });
+  const moved = {
+    ...plan().skills[0], ops: [{ op: "rename", path: "old.txt", to: "new.txt" }], snapshots: [], pending: null,
+  };
+  const renamePlan = { ...plan(), skills: [moved] };
+  const reviewed = prompter.reviewPlan(renamePlan);
+  await press(stdin, "\r");
+  await reviewed;
+  const review = lastFrame(text);
+  assert.match(review, /1 file renamed/);
+  assert.match(review, /alpha\s+install\s+none -> none\s+>1$/m);
+  assert.doesNotMatch(review, /no changes|no file changes/);
+  const confirmed = prompter.confirm("Apply this plan?", { plan: renamePlan });
+  await press(stdin, "n");
+  await confirmed;
+  assert.match(lastFrame(text), /alpha\s+1 file renamed/);
 });
 
 test("review shows deleted counts and hides every zero count", async (t) => {
@@ -162,7 +223,7 @@ test("review shows deleted counts and hides every zero count", async (t) => {
   const frame = lastFrame(text);
   assert.match(frame, /Remove 1 skill/);
   assert.match(frame, /2 files deleted/);
-  assert.match(frame, /alpha\s+remove\s+none -> none\s+-2 deleted/);
+  assert.match(frame, /alpha\s+remove\s+none -> none\s+-2$/m);
   assert.doesNotMatch(frame, /\+0|~0|files written|copy saved/);
 });
 

@@ -1,4 +1,4 @@
-import { renderResult, renderStatus, resultVersion } from "./output.mjs";
+import { renderResult, renderStatus, resultVersion, SKILL_LABEL } from "./output.mjs";
 import { sandboxSetupLines } from "./sandbox.mjs";
 import { currentShellCommands, wrapCommand } from "./shell-command.mjs";
 import { createPalette, MIN_COLUMNS, MIN_ROWS } from "./tui/color.mjs";
@@ -109,10 +109,11 @@ function skillOption(skill) {
   };
 }
 
-const SKILL_LABEL = "Skills".slice(0, -1);
 const CONFIRM_NOTE = "Nothing is written until you confirm.";
 const PLAIN_PALETTE = createPalette(false);
-const ACTION_LABELS = { adopt: "take over", hold: "keep" };
+const ACTION_LABELS = { adopt: "take over", hold: "keep", none: "leave" };
+const FILE_COUNT_LEGEND = "Files: + new · ~ replaced · - deleted · > renamed";
+const FILE_COUNT_SEPARATOR = " · ";
 const PLAN_TABLE_COLUMNS = [
   { key: "name", label: SKILL_LABEL },
   { key: "action", label: "Action" },
@@ -125,12 +126,10 @@ function actionLabel(plan, skill) {
   return ACTION_LABELS[skill.action] ?? skill.action;
 }
 
-function planActionLabel(plan, skill) {
-  return skill.action === "none" ? "leave" : actionLabel(plan, skill);
-}
-
-function operationCount(skill, operation) {
-  return skill.ops.filter((candidate) => candidate.op === operation).length;
+function operationCounts(skill) {
+  const counts = { create: 0, replace: 0, delete: 0, rename: 0 };
+  for (const { op } of skill.ops) counts[op] += 1;
+  return counts;
 }
 
 function pendingCount(skill) {
@@ -149,7 +148,7 @@ function yoursPaths(skill) {
 function actionTotals(plan) {
   const groups = new Map();
   for (const skill of plan.skills) {
-    const label = planActionLabel(plan, skill);
+    const label = actionLabel(plan, skill);
     groups.set(label, (groups.get(label) ?? 0) + 1);
   }
   const verbs = [...groups].map(([label, count], index) => (
@@ -159,13 +158,16 @@ function actionTotals(plan) {
 }
 
 function fileTotals(plan) {
-  const total = (count) => plan.skills.reduce((sum, skill) => sum + count(skill), 0);
-  const written = total((skill) => operationCount(skill, "create") + operationCount(skill, "replace"));
-  const deleted = total((skill) => operationCount(skill, "delete"));
-  const saved = total((skill) => skill.snapshots.length);
+  const all = plan.skills.map(operationCounts);
+  const total = (count) => all.reduce((sum, counts) => sum + count(counts), 0);
+  const written = total((counts) => counts.create + counts.replace);
+  const deleted = total((counts) => counts.delete);
+  const renamed = total((counts) => counts.rename);
+  const saved = plan.skills.reduce((sum, skill) => sum + skill.snapshots.length, 0);
   const parts = [
     written && `${written} file${plural(written)} written`,
     deleted && `${deleted} file${plural(deleted)} deleted`,
+    renamed && `${renamed} file${plural(renamed)} renamed`,
     saved && `${saved} cop${saved === 1 ? "y" : "ies"} saved`,
   ].filter(Boolean);
   return parts.join(", ") || "no file changes";
@@ -178,15 +180,20 @@ function planTotals(plan) {
 }
 
 function fileCountsText(skill) {
+  const counts = operationCounts(skill);
   const pending = pendingCount(skill);
+  const changes = [
+    counts.create && `+${counts.create}`,
+    counts.replace && `~${counts.replace}`,
+    counts.delete && `-${counts.delete}`,
+    counts.rename && `>${counts.rename}`,
+  ].filter(Boolean).join(" ");
   const parts = [
-    operationCount(skill, "create") && `+${operationCount(skill, "create")} new`,
-    operationCount(skill, "replace") && `~${operationCount(skill, "replace")} replaced`,
-    operationCount(skill, "delete") && `-${operationCount(skill, "delete")} deleted`,
+    changes,
     skill.snapshots.length && "copy saved",
-    pending && `new version waiting (${pending} file${plural(pending)})`,
+    pending && `${pending} waiting`,
   ].filter(Boolean);
-  return parts.join(", ") || "no changes";
+  return parts.join(FILE_COUNT_SEPARATOR) || "no changes";
 }
 
 function planSummary(plan) {
@@ -196,7 +203,7 @@ function planSummary(plan) {
     columns: PLAN_TABLE_COLUMNS,
     rows: plan.skills.map((skill) => ({
       name: skill.name,
-      action: planActionLabel(plan, skill),
+      action: actionLabel(plan, skill),
       version: `${skill.version?.from ?? "none"} -> ${skill.version?.to ?? "none"}`,
       files: fileCountsText(skill),
     })),
@@ -206,7 +213,7 @@ function planSummary(plan) {
     text: `  ${table[index + 1]}`,
     tone: ["hold", "skip"].includes(skill.action) ? "warn" : null,
   }));
-  return [{ text: `  ${table[0]}`, tone: "dim" }, ...rows, "", CONFIRM_NOTE];
+  return [{ text: `  ${table[0]}`, tone: "dim" }, ...rows, { text: `  ${FILE_COUNT_LEGEND}`, tone: "dim" }, "", CONFIRM_NOTE];
 }
 
 function planDetail(plan) {
@@ -254,12 +261,11 @@ function wrappedResultLine(line) {
 
 function fileCounts(skill) {
   const counts = [];
-  const created = skill.ops.filter((operation) => operation.op === "create").length;
-  const replaced = skill.ops.filter((operation) => operation.op === "replace").length;
-  const deleted = skill.ops.filter((operation) => operation.op === "delete").length;
+  const { create: created, replace: replaced, delete: deleted, rename: renamed } = operationCounts(skill);
   if (created) counts.push(`${created} new file${plural(created)}`);
   if (replaced) counts.push(`${replaced} file${plural(replaced)} replaced`);
   if (deleted) counts.push(`${deleted} file${plural(deleted)} deleted`);
+  if (renamed) counts.push(`${renamed} file${plural(renamed)} renamed`);
   if (skill.snapshots.length) counts.push("your copy saved");
   return counts.join("; ") || "no file changes";
 }

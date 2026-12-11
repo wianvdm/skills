@@ -1,6 +1,7 @@
 const ANSI_PATTERN = /\x1b\[[0-?]*[ -/]*[@-~]/g;
 const ELLIPSIS = "...";
 const COLUMN_GAP = "  ";
+const SCROLL_HINT = "up/down scroll · ";
 const LINE_MARKER = /^\s*(?:\d+\.\s+)?/;
 
 function characterWidth(character) {
@@ -56,7 +57,7 @@ function splitWideToken(token, width) {
 }
 
 function spacedWords(text, width) {
-  const parts = text.split(/(\s+)/);
+  const parts = text.split(/( +)/);
   const words = [];
   for (let index = 0; index < parts.length; index += 2) {
     const gap = index === 0 ? "" : parts[index - 1];
@@ -68,7 +69,7 @@ function spacedWords(text, width) {
 }
 
 function wrapText(text, width) {
-  const normalized = String(text).trim();
+  const normalized = String(text).replace(/[^\S ]+/g, " ").trim();
   if (!normalized || width <= 0) return [];
   const lines = [];
   let current = "";
@@ -103,7 +104,7 @@ function headerLines(header) {
   ];
 }
 
-function footerText(state, overflow = false) {
+function footerText(state, scrollHint) {
   const { screen } = state;
   if (screen.footer) return screen.footer;
   if (screen.kind === "checkbox") {
@@ -113,9 +114,9 @@ function footerText(state, overflow = false) {
     return `up/down move · enter continue${screen.back === false ? "" : " · esc back"} · q quit`;
   }
   if (screen.kind === "review") {
-    return `${overflow ? "up/down scroll · " : ""}${state.showDetail ? "d summary" : "d detail"} · enter continue${screen.back === false ? "" : " · esc back"} · q quit`;
+    return `${scrollHint}${state.showDetail ? "d summary" : "d detail"} · enter continue${screen.back === false ? "" : " · esc back"} · q quit`;
   }
-  const scroll = (screen.scrollLineCount ?? screen.lines.length) > 1 ? "up/down scroll · " : "";
+  const scroll = (screen.scrollLineCount ?? screen.lines.length) > 1 ? SCROLL_HINT : "";
   if (screen.kind === "confirm") return `${scroll}y yes · n no${screen.back === false ? "" : " · esc back"} · q quit`;
   return `${scroll}enter continue · q quit`;
 }
@@ -323,7 +324,7 @@ function scrollPayloadLayout({ header, state, deferredLines, columns, rows }) {
   const deferred = deferredLines.map(contentLine);
   const after = [];
   if (state.error) after.push({ text: state.error, tone: "error" });
-  after.push({ text: footerText(state), tone: "dim" });
+  after.push({ text: footerText(state, ""), tone: "dim" });
   const fullBody = optionLines({ screen: state.screen, state, columns, available: rows });
   const availablePayload = Math.max(0, rows - heading.length - title.length - deferred.length - fullBody.length - after.length);
   return { heading, title, deferred, after, fullBody, availablePayload, payload: wrappedPayload(state.screen, columns) };
@@ -357,7 +358,7 @@ export function renderFrame({ header, state, deferredLines = [], columns, rows, 
   const extras = clipExtraLines(deferred, payload, Math.max(0, rows - fixedCount));
   const extraCount = extras.deferred.length + extras.payload.length;
   const available = Math.max(0, rows - heading.length - title.length - extraCount - afterCount);
-  const after = [...errorLines, { text: footerText(state, bodyLineCount > available), tone: "dim" }];
+  const after = [...errorLines, { text: footerText(state, bodyLineCount > available ? SCROLL_HINT : ""), tone: "dim" }];
   const body = hasOptions
     ? optionLines({ screen: state.screen, state, columns, available })
     : staticBody(state, available, columns);

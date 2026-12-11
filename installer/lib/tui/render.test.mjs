@@ -443,3 +443,14 @@ test("P7 no viewport starts or ends inside the Run or Undo block", () => {
     }
   }
 });
+
+test("R7 wrapped detail collapses tabs and newlines into single spaces", () => {
+  const screen = {
+    kind: "select",
+    title: "Choose",
+    options: [{ value: "alpha", label: "Alpha", detail: "one\ttwo\nthree" }],
+  };
+  const lines = frame(screen);
+  assert.ok(lines.includes("    one two three"), lines.join("|"));
+  assert.ok(lines.every((line) => !/[\t\n]/.test(line)));
+});

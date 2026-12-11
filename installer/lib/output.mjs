@@ -6,7 +6,7 @@ import { RECONNECT_NOTICE, RESTART_NOTICE } from "../targets/claude-code.mjs";
 
 export const QUIT_MESSAGE = "Quit. Nothing was changed.";
 export const STOPPED_MESSAGE = "Stopped. Nothing is left half-written.";
-const SKILL_LABEL = "Skills".slice(0, -1);
+export const SKILL_LABEL = "Skills".slice(0, -1);
 
 export function plural(count) {
   return count === 1 ? "" : "s";

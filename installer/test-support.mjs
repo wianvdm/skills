@@ -4,6 +4,8 @@ import path from "node:path";
 import { PassThrough } from "node:stream";
 import { pathToFileURL } from "node:url";
 
+const TEST_TERMINAL = "xterm-256color";
+
 function isWithin(parent, candidate) {
   const remainder = path.relative(parent, candidate);
   return remainder === "" || (!remainder.startsWith("..") && !path.isAbsolute(remainder));
@@ -40,6 +42,7 @@ export function makeSandbox(prefix = "skills-installer-") {
     USERPROFILE: home,
     CLAUDE_CONFIG_DIR: configDir,
     ORCHESTRATE_STATE_DIR: orchestrateState,
+    TERM: TEST_TERMINAL,
   };
   return {
     root,

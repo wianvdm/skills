@@ -2,6 +2,19 @@ import { currentShellCommands, wrapCommand } from "./shell-command.mjs";
 import { installerNotice } from "./update.mjs";
 import { colorEnabled, createPalette } from "./tui/color.mjs";
 import { renderTable } from "./tui/render.mjs";
+import { RECONNECT_NOTICE, RESTART_NOTICE } from "../targets/claude-code.mjs";
+
+export const QUIT_MESSAGE = "Quit. Nothing was changed.";
+export const STOPPED_MESSAGE = "Stopped. Nothing is left half-written.";
+const SKILL_LABEL = "Skills".slice(0, -1);
+
+export function plural(count) {
+  return count === 1 ? "" : "s";
+}
+
+export function skippedSkillCount(result) {
+  return (result?.results ?? []).filter((item) => item.status === "skipped").length;
+}
 
 export function helpText() {
   return `Usage: skills [command] [options]
@@ -67,6 +80,30 @@ General:
 
 Exit codes: 0 done, 1 work pending, 2 decision or flag required, 3 error, 130 interrupted.
 `;
+}
+
+export function renderVersions(report) {
+  const lines = [];
+  const notice = installerNotice(report);
+  if (notice) lines.push(notice);
+  const rows = report.skills.map((skill) => ({
+    name: skill.name,
+    installed: skill.installed ?? "none",
+    available: skill.status === "unavailable"
+      ? `unavailable; ${skill.reason}`
+      : skill.changed ? skill.available : "up to date",
+  }));
+  lines.push(...renderTable({
+    columns: [
+      { key: "name", label: SKILL_LABEL },
+      { key: "installed", label: "Installed" },
+      { key: "available", label: "New" },
+    ],
+    rows,
+    palette: {},
+  }));
+  if (!report.skills.some((skill) => skill.changed)) lines.push("Everything is up to date.");
+  return lines;
 }
 
 export function renderComparison(report) {
@@ -146,21 +183,52 @@ function setupResultLines(skill, setup, { columns, platform }) {
   return lines;
 }
 
-export function renderResult(result, { columns = process.stdout.isTTY ? process.stdout.columns : null, platform = process.platform } = {}) {
-  if (!result) return "Not applied.\n";
+export function resultVersion(item, plan) {
+  const skill = plan?.skills?.find((candidate) => candidate.name.toLowerCase() === item.name.toLowerCase());
+  if (!skill?.version) return "";
+  return ` · ${skill.version.from ?? "none"} -> ${skill.version.to ?? "none"}`;
+}
+
+function nextNotice(notice) {
+  if (notice === RESTART_NOTICE) return RESTART_NOTICE;
+  const preset = notice.match(/^([^:]+): copy assets\/preset\.example\.md to presets\/<name>\.md$/);
+  return preset ? `Optional: ${preset[1]} has a preset example. Choose Configure to copy it.` : null;
+}
+
+function skippedExit(result) {
+  const count = skippedSkillCount(result);
+  if ((result.exit ?? 0) !== 1 || count === 0) return `Exit: ${result.exit ?? 0}`;
+  return `Exit: 1 (${count} skill${plural(count)} skipped)`;
+}
+
+export function renderResult(result, {
+  columns = process.stdout.isTTY ? process.stdout.columns : null,
+  platform = process.platform,
+  plan = null,
+  includeExit = true,
+  externalChanged = false,
+} = {}) {
+  if (!result) return "Cancelled. Nothing was changed.\n";
   const lines = [];
   for (const item of result.results ?? []) {
-    lines.push(`${item.name}: ${item.status}${item.error ? `; ${item.error}` : ""}`);
+    lines.push(`${item.name}: ${item.status}${resultVersion(item, plan)}${item.error ? `; ${item.error}` : ""}`);
   }
   for (const [skill, setup] of Object.entries(result.setup ?? {})) {
     lines.push(...setupResultLines(skill, setup, { columns, platform }));
   }
-  for (const notice of result.notices ?? []) lines.push(notice);
+  const next = [];
+  for (const notice of result.notices ?? []) {
+    if (notice === RECONNECT_NOTICE && !externalChanged) continue;
+    const nextLine = nextNotice(notice);
+    if (nextLine) next.push(nextLine);
+    else lines.push(notice);
+  }
+  if (next.length) lines.push("Next", ...next.map((notice, index) => `  ${index + 1}. ${notice}`));
   if (result.removed) {
     for (const snapshot of result.removed) lines.push(`pruned ${snapshot.skill}/${snapshot.id}`);
   }
   if (lines.length === 0) lines.push("No changes applied.");
-  lines.push(`Exit: ${result.exit ?? 0}`);
+  if (includeExit) lines.push(skippedExit(result));
   return `${lines.join("\n")}\n`;
 }
 

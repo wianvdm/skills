@@ -59,7 +59,7 @@ With no command, a supported TTY opens the command menu: **Status, Check, Update
 - `configure`: copy `skills/<skill>/assets/preset.example.md` to `<target>/<skill>/presets/<name>.md`, using `default.md` without `--preset`. Never overwrite an existing preset. JSON returns `{ skill, example, preset, created, exists }`; a missing example exits 2.
 - `sandbox`: run any installer command against a throwaway target.
 
-Every write command presents a plan first. Without `--apply`, exit 0 means no work and exit 1 means work is pending. Non-interactive runs require `--apply` to write; interactive runs require an explicit `y`. Enter alone never confirms. A decision without a safe default exits 2 and names its flag.
+Every write command presents a plan first. Without `--apply`, exit 0 means no work and exit 1 means work is pending. Non-interactive runs require `--apply` to write; interactive runs require an explicit `y`. In the TUI, Enter on an apply confirmation shows `! Press y to apply or n to cancel.` A decision without a safe default exits 2 and names its flag.
 
 ## Shared shortcuts and source selection
 
@@ -77,18 +77,19 @@ Install also accepts `--adopt snapshot|leave`, `--clean-extras`, `--allow-downgr
 
 ## Interactive UI
 
-A supported TTY opens a seven-step wizard on the terminal's alternate screen: Command, Skills, Decisions when needed, Plan review, Confirm, Apply progress and results, then Setup. Each step replaces the whole screen. Decision options include their consequences. Setup shows probe results and copy-ready external commands; it never executes them. Leaving the wizard restores the main screen before printing diagnostics, the final result and exit code. `--json` keeps the plain prompter and never enters the alternate screen, including on a supported TTY.
+A supported TTY opens the wizard on the terminal's alternate screen: Command, Skills, Decisions when needed, Plan review, Confirm, Apply progress and results, then Setup. Headers name the command and use per-flow step counts; Update and Restore decisions omit the step number. Each step replaces the whole screen. Decisions show the affected files, human labels, consequences and defaults. Repeated adoption and conflict decisions offer `Same answer for the remaining N skills` while recording one decision per skill. Apply confirmation names the target and requires `y` or `n`. Setup shows probe results and copy-ready `Run:` / `Undo:` commands, wrapped without truncation; it never executes them. Leaving the wizard restores the main screen before printing diagnostics, the final result and one `Exit: n` line. Done does not wait for a key; Check and an unchanged Update close with Enter. `--json` keeps the plain prompter and never enters the alternate screen, including on a supported TTY.
 
 Keys:
 
 - Up/down: move through the listed options.
 - Space: toggle a skill; `a`: select all or none.
 - Enter: continue; `d`: toggle plan detail.
-- `y` / `n`: confirm or decline.
+- `y` / `n`: apply or cancel; Esc: back to the plan.
+- PgUp/PgDn: scroll setup commands; up/down still move through setup options.
 - Esc: go back one step. Esc from a later decision returns to Skills, not the previous decision.
-- `q` / Ctrl-C: exit 130, release the lock and restore the terminal.
+- `q` / Ctrl-C: exit 130, release the lock and restore the terminal. On Cannot continue, `q` instead exits 2 and retains the blocked reason; Enter returns to the picker only for Install, Remove and Restore. Ctrl-C during apply prints `Stopped. Nothing is left half-written.`; `q` elsewhere before apply prints `Quit. Nothing was changed.`
 
-`NO_COLOR` disables SGR colour; `FORCE_COLOR=1` forces it and `FORCE_COLOR=0` disables it. The numbered fallback is used when raw mode is unavailable, `TERM=dumb`, or the terminal is smaller than 60 columns by 12 rows. Select options by number, skills by comma-separated numbers or `a`, and confirmations by `y`, `yes`, `n`, or `no`. Invalid answers are re-asked; the third invalid answer exits 2.
+`NO_COLOR` disables SGR colour; `FORCE_COLOR=1` forces it and `FORCE_COLOR=0` disables it. The numbered fallback is used when raw mode is unavailable, `TERM=dumb`, or the terminal is smaller than 60 columns by 12 rows. Select options by number, skills by comma-separated numbers or `a`, and confirmations by `1`, `2`, `y`, `yes`, `n`, or `no`. Invalid answers are re-asked; the third invalid answer exits 2.
 
 ## Sandboxes
 
@@ -98,7 +99,7 @@ Each sandbox has its own `CLAUDE_CONFIG_DIR`, manifest-declared external state d
 
 ## Output and exit codes
 
-Without `--json`, output is a human plan and result. Interactive setup and TTY result summaries print only the current platform's PowerShell or POSIX command below `run:` or `undo:` labels, wrapped with shell continuations. Non-TTY result output keeps each command on one inline-labelled line. With `--json`, write commands emit one object containing `plan` and `result`; when `CLAUDE_CONFIG_DIR` is set, result commands retain every shell variant. Status emits one status document. Diagnostics go to stderr.
+Without `--json`, output is a human plan and result. Non-interactive phase lines go to stderr. Numbered interactive setup and TTY result summaries print only the current platform's PowerShell or POSIX command below `run:` or `undo:` labels, wrapped with shell continuations. TUI setup uses `Run:` and `Undo:` labels and never truncates wrapped commands. Non-TTY result output keeps each command on one inline-labelled line. With `--json`, write commands emit one object containing `plan` and `result`; when `CLAUDE_CONFIG_DIR` is set, result commands retain every shell variant. Status emits one status document. Diagnostics go to stderr.
 
 - `0`: done, no work, or no updates available.
 - `1`: work pending, updates available, a hold, busy skip or pending setup.

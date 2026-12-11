@@ -13,7 +13,7 @@ import { resolveExternalState, runBusyProbes } from "./probes.mjs";
 import { createPrompter, InvalidAnswerError } from "./prompt.mjs";
 import { runSandbox } from "./sandbox.mjs";
 import { BACK, createTuiPrompter } from "./tui-prompter.mjs";
-import { tuiSupported } from "./tui/color.mjs";
+import { colorEnabled, createPalette, tuiSupported } from "./tui/color.mjs";
 import {
   emptyRecord, findRecordKey, readRecord, setAsideRecord, writeRecord,
 } from "./record.mjs";
@@ -25,7 +25,8 @@ import {
   changedNames, compareVersions, comparisonDocument, DEFAULT_REMOTE_URL, managedNames, sourceForUpdate,
 } from "./update.mjs";
 import {
-  helpText, renderComparison, renderPlan, renderResult, renderStatus, writeJson,
+  helpText, plural, QUIT_MESSAGE, renderComparison, renderPlan, renderResult, renderStatus, renderVersions,
+  skippedSkillCount, STOPPED_MESSAGE, writeJson,
 } from "./output.mjs";
 import {
   RECONNECT_NOTICE, RESTART_NOTICE, resolveTarget,
@@ -128,6 +129,19 @@ function parseArguments(argv) {
   return { command, flags };
 }
 
+function writeLine(stream, text) {
+  if (stream.write.length < 2) {
+    stream.write(text);
+    return Promise.resolve();
+  }
+  return new Promise((resolve, reject) => {
+    stream.write(text, (error) => {
+      if (error) reject(error);
+      else resolve();
+    });
+  });
+}
+
 function createReporter({ stdout, stderr, json, env }) {
   let update = null;
   let outputHandler = null;
@@ -160,6 +174,10 @@ function createReporter({ stdout, stderr, json, env }) {
       }
       stdout.write(`${message}\n`);
     },
+    async phase(message, { interactive }) {
+      if (json) return;
+      await writeLine(interactive ? stdout : stderr, `${message}\n`);
+    },
     diagnostics(messages) {
       if (outputHandler) {
         outputHandler(messages);
@@ -178,14 +196,14 @@ function createReporter({ stdout, stderr, json, env }) {
       if (json) writeJson(stdout, document);
       else if (document.created) stdout.write(`${document.preset}\n`);
     },
-    plan(plan, result = null, { includePlan = true } = {}) {
+    plan(plan, result = null, { includePlan = true, externalChanged = false } = {}) {
       if (json) {
         writeJson(stdout, { ...(update ?? {}), plan, result });
         return;
       }
       if (update) stdout.write(renderComparison(update));
       if (includePlan) stdout.write(renderPlan(plan));
-      if (result) stdout.write(renderResult(result, { columns: stdout.isTTY ? stdout.columns : null }));
+      if (result) stdout.write(renderResult(result, { columns: stdout.isTTY ? stdout.columns : null, plan, externalChanged }));
     },
     status(status) {
       if (json) {
@@ -369,6 +387,8 @@ function selectionFrom({ flags, interactive, prompter, scan, command, previousSe
     action: skillAction(skill, command),
     hints: skillHints(skill),
     checked: Boolean(previousSelection?.all) || previous.has(skill.name.toLowerCase()),
+    disabled: command === "remove" && !skill.entry,
+    disabledReason: command === "remove" && !skill.entry ? "not installed by this tool" : null,
   }));
   return prompter.selectSkills(skills);
 }
@@ -494,8 +514,35 @@ function decisionQuestion(skill) {
   return skill.needs.question;
 }
 
-function plural(count) {
-  return count === 1 ? "" : "s";
+async function reportPhase({ reporter, prompter }, text, stepName) {
+  if (reporter.json) return;
+  if (prompter?.isTui) {
+    await prompter.showPhase(text, stepName);
+    return;
+  }
+  await reporter.phase(text, { interactive: Boolean(prompter) });
+}
+
+function versionSource(flags, cwd) {
+  if (flags.source) return path.resolve(cwd, flags.source);
+  return flags.remote ?? DEFAULT_REMOTE_URL;
+}
+
+function blockedLines(plan) {
+  const skill = plan.skills.find((candidate) => candidate.exit >= 2) ?? plan.skills[0];
+  if (plan.command === "remove" && skill?.reason === "only managed skills can be removed") {
+    return [
+      { text: `! ${skill.name} was not installed by this tool, so it cannot be removed here.`, tone: "error" },
+      "",
+      "  To manage it, run Install and choose \"Save my copy, then install\".",
+    ];
+  }
+  const reason = skill?.needs?.question ?? skill?.reason ?? "The plan requires another decision";
+  return [
+    { text: `! ${reason}${reason.endsWith(".") ? "" : "."}`, tone: "error" },
+    "",
+    "  Choose another skill, or press q to quit.",
+  ];
 }
 
 function decisionLines(skill) {
@@ -626,20 +673,30 @@ function positionedSetupPrompt(ask, stepIds) {
 async function removeSetup({ plan, context, flags, env, interactive, prompter }) {
   const setup = {};
   let exit = 0;
+  let externalChanged = false;
   for (const skill of plan.skills) {
     if (skill.action !== "remove") continue;
     const sourceSkill = sourceSkillNamed(context.source, skill.name);
-    const stepIds = Object.keys(recordEntryNamed(context.record, skill.name)?.setup?.applied ?? {});
-    const ask = flags.leaveSetup ? async () => "leave" : interactive ? positionedSetupPrompt(prompter.ask, stepIds) : null;
+    const previous = recordEntryNamed(context.record, skill.name)?.setup?.applied ?? {};
+    const stepIds = Object.keys(previous);
+    const prompted = new Set();
+    const positioned = interactive ? positionedSetupPrompt(prompter.ask, stepIds) : null;
+    const ask = flags.leaveSetup ? async () => "leave" : interactive ? (payload) => {
+      prompted.add(payload.step.id);
+      return positioned(payload);
+    } : null;
     const outcome = await runSetup({
       skill: skill.name, sourceSkill, entry: recordEntryNamed(context.record, skill.name), mode: "remove",
       target: context.target.skillsDir, configDir: context.target.configDir, env, ask,
     });
     setup[skill.name] = outcome;
     exit = Math.max(exit, outcome.exit);
+    if (outcome.external.some((step) => step.status === "gone" && previous[step.id] && prompted.has(step.id))) {
+      externalChanged = true;
+    }
     if (outcome.exit === 2) break;
   }
-  return { setup, exit };
+  return { setup, exit, externalChanged };
 }
 
 function planWithRemoveSetupNeeds(plan, setup) {
@@ -701,6 +758,7 @@ async function installSetup({ plan, applied, context, env, interactive, prompter
   const setup = {};
   let record = applied.record;
   let exit = 0;
+  let externalChanged = false;
   const notices = [];
   for (const skill of plan.skills) {
     const result = applied.results.find((candidate) => candidate.name === skill.name);
@@ -708,11 +766,20 @@ async function installSetup({ plan, applied, context, env, interactive, prompter
     const sourceSkill = sourceSkillNamed(context.source, skill.name);
     if (!mode || !sourceSkill) continue;
     const stepIds = (sourceSkill.setup?.steps ?? []).filter((step) => step.type === "external").map((step) => step.id);
+    const prompted = new Set();
+    const positioned = interactive ? positionedSetupPrompt(prompter.ask, stepIds) : null;
+    const ask = interactive ? (payload) => {
+      prompted.add(payload.step.id);
+      return positioned(payload);
+    } : null;
+    const previous = recordEntryNamed(context.record, skill.name)?.setup?.applied ?? {};
     const outcome = await runSetup({
       skill: skill.name, sourceSkill, entry: recordEntryNamed(record, skill.name), mode,
-      target: context.target.skillsDir, configDir: context.target.configDir, env,
-      ask: interactive ? positionedSetupPrompt(prompter.ask, stepIds) : null,
+      target: context.target.skillsDir, configDir: context.target.configDir, env, ask,
     });
+    if (Object.keys(outcome.applied).some((step) => prompted.has(step) && outcome.applied[step] !== previous[step])) {
+      externalChanged = true;
+    }
     setup[skill.name] = outcome;
     exit = Math.max(exit, outcome.exit);
     const nextRecord = mergeSetup(record, skill.name, outcome);
@@ -724,7 +791,7 @@ async function installSetup({ plan, applied, context, env, interactive, prompter
       notices.push(`${skill.name}: copy assets/preset.example.md to presets/<name>.md`);
     }
   }
-  return { setup, record, exit, notices };
+  return { setup, record, exit, notices, externalChanged };
 }
 
 function finalExit({ plan, applyExit, setupExit, interrupted }) {
@@ -891,6 +958,7 @@ async function runCheck({ flags, env, cwd, reporter, prompter }) {
   const target = prepareReadTarget({ flags, env, cwd });
   const record = readCommandRecord(target);
   const names = managedNames({ record, selection: flags.skill });
+  await reportPhase({ reporter, prompter }, `Checking ${versionSource(flags, cwd)} for new versions...`, "Versions");
   const comparison = compareVersions({
     target: target.skillsDir,
     names,
@@ -900,7 +968,7 @@ async function runCheck({ flags, env, cwd, reporter, prompter }) {
     env,
     installerVersion: INSTALLER_VERSION,
   });
-  if (prompter?.showNotice && !reporter.json) await prompter.showNotice(renderComparison(comparison));
+  if (prompter?.showVersions && !reporter.json) await prompter.showVersions(renderVersions(comparison));
   else reporter.check(comparison);
   return comparison.skills.some((skill) => skill.changed) ? 1 : 0;
 }
@@ -947,12 +1015,12 @@ async function chooseInteractiveSnapshot({ flags, target, prompter }) {
   return prompter.choose("Choose a snapshot to restore.", ids, { initial: ids[0].value, stepName: "Snapshot" });
 }
 
-async function reportCommandResult({ interactive, reporter, prompter, plan, result }) {
-  if (interactive && !reporter.json) {
-    await prompter.showResult(result);
+async function reportCommandResult({ interactive, reporter, prompter, plan, result, externalChanged = false }) {
+  if (interactive && !reporter.json && prompter.isTui) {
+    await prompter.showResult(result, plan, { externalChanged });
     return;
   }
-  reporter.plan(plan, result, { includePlan: !interactive });
+  reporter.plan(plan, result, { includePlan: !interactive, externalChanged });
 }
 
 function cleanupInterruptedNewDirectories({ plan, context }) {
@@ -966,12 +1034,15 @@ function cleanupInterruptedNewDirectories({ plan, context }) {
 async function applyConfirmedPlan({ options, context, plan }) {
   const { command, flags, env, interactive, prompter, reporter, signal, onOp } = options;
   if (signal?.aborted) return 130;
+  options.onApplyStart?.();
   let setup = {};
   let setupExit = 0;
+  let externalChanged = false;
   if (command === "remove") {
     const outcome = await removeSetup({ plan, context, flags, env, interactive, prompter });
     setup = outcome.setup;
     setupExit = outcome.exit;
+    externalChanged = outcome.externalChanged;
     if (setupExit === 2) {
       plan = planWithRemoveSetupNeeds(plan, setup);
       const result = { results: [], setup, exit: 2, notices: [] };
@@ -979,6 +1050,7 @@ async function applyConfirmedPlan({ options, context, plan }) {
       return 2;
     }
   }
+  await reportPhase({ reporter, prompter }, "Checking files...", "Applying");
   const progress = (event) => {
     onOp(event);
     if (interactive) prompter.progress(event);
@@ -996,12 +1068,15 @@ async function applyConfirmedPlan({ options, context, plan }) {
   let result = resultWithSetup(applied, setup);
   if (["install", "update"].includes(command) && !applied.interrupted) {
     const outcome = await installSetup({ plan, applied, context, env, interactive, prompter });
-    result = { ...result, ...outcome, notices: [...result.notices, ...outcome.notices] };
+    const { externalChanged: changed, ...outcomeResult } = outcome;
+    result = { ...result, ...outcomeResult, notices: [...result.notices, ...outcome.notices] };
+    externalChanged = changed;
     setupExit = outcome.exit;
   }
   result.notices.push(...commandNotices({ command, env, results: result.results, plan }));
   result.exit = finalExit({ plan, applyExit: applied.exit, setupExit, interrupted: applied.interrupted || signal?.aborted });
-  await reportCommandResult({ interactive, reporter, prompter, plan, result });
+  options.onResult?.(result);
+  await reportCommandResult({ interactive, reporter, prompter, plan, result, externalChanged });
   return result.exit;
 }
 
@@ -1021,12 +1096,14 @@ async function runWriteCommand(options) {
   const { command, env, cwd, interactive, prompter, reporter } = options;
   let { flags } = options;
   let updateComparison = null;
+  let updateComparisonDeferred = false;
   validateCommandFlags({ command, flags, interactive });
   const target = await prepareWriteTarget({ flags, env, cwd, interactive, prompter });
   const lock = await lockForWrite({ target, flags, command, interactive, prompter, reporter });
   try {
-    const resolveSource = command === "update" ? ({ record }) => {
+    const resolveSource = command === "update" ? async ({ record }) => {
       const names = managedNames({ record, selection: flags.skill });
+      await reportPhase({ reporter, prompter }, `Checking ${versionSource(flags, cwd)} for new versions...`, "Versions");
       updateComparison = compareVersions({
         target: target.skillsDir,
         names,
@@ -1041,13 +1118,15 @@ async function runWriteCommand(options) {
     const context = await loadWriteContext({ target, flags, interactive, prompter, reporter, env, cwd, resolveSource });
     if (updateComparison) {
       reporter.setUpdate(updateComparison);
-      const tuiSummary = interactive && !reporter.json && prompter.showNotice;
-      if (tuiSummary) await prompter.showNotice(renderComparison(updateComparison));
+      const tuiSummary = interactive && !reporter.json && prompter.showVersions;
       const names = changedNames(updateComparison);
+      if (tuiSummary) {
+        const reviewed = await prompter.showVersions(renderVersions(updateComparison), { review: names.length > 0 });
+        if (reviewed === BACK) return BACK;
+      }
       flags = { ...flags, skill: names.join(","), all: false };
       if (names.length === 0) {
-        if (tuiSummary) await prompter.showNotice("No skill updates.");
-        else reporter.plan(emptyUpdatePlan({ context }));
+        if (!tuiSummary) reporter.plan(emptyUpdatePlan({ context }));
         return 0;
       }
     }
@@ -1089,14 +1168,25 @@ async function runWriteCommand(options) {
           return exit;
         }
         if (plan.exit >= 2) {
-          if (interactive && !reporter.json) await prompter.reviewPlan(plan);
-          else reporter.plan(plan);
+          if (interactive && !reporter.json && prompter.isTui) {
+            const returnToPicker = ["install", "remove", "restore"].includes(command);
+            const answer = await prompter.showBlocked(blockedLines(plan), { returnToPicker });
+            if (answer === "quit" || !returnToPicker) return 2;
+            flags = { ...flags, skill: undefined, all: false, snapshot: undefined };
+            previousSelection = null;
+            continue selectionLoop;
+          }
+          reporter.plan(plan);
           return 2;
         }
         if (!interactive) return applyConfirmedPlan({ options, context, plan });
         const plannedWork = hasPlannedWork(plan);
         const setupOnly = !plannedWork && hasRecheckableInstallSetup(plan, context);
         reviewLoop: while (true) {
+          if (updateComparison && !updateComparisonDeferred) {
+            prompter.deferOutput(renderVersions(updateComparison));
+            updateComparisonDeferred = true;
+          }
           const reviewed = await prompter.reviewPlan(plan);
           if (reviewed === BACK) {
             if (hadDecisions) continue decisionLoop;
@@ -1105,8 +1195,15 @@ async function runWriteCommand(options) {
           if (!plannedWork && !setupOnly) {
             if (reporter.json) reporter.plan(plan, null, { includePlan: false });
             else {
-              const result = { results: [], notices: ["Nothing to apply."], exit: plan.exit };
-              await prompter.showResult(result);
+              const result = {
+                results: plan.skills
+                  .filter((skill) => ["hold", "skip"].includes(skill.action) || skill.exit > 0)
+                  .map((skill) => ({ name: skill.name, status: "skipped" })),
+                notices: ["Nothing to apply."],
+                exit: plan.exit,
+              };
+              options.onResult?.(result);
+              await prompter.showResult(result, plan);
             }
             return plan.exit;
           }
@@ -1147,6 +1244,37 @@ function hasRecheckableInstallSetup(plan, context) {
   });
 }
 
+function interruptionMessage(applyStarted) {
+  return applyStarted ? STOPPED_MESSAGE : QUIT_MESSAGE;
+}
+
+function printPlainEnding({ prompter, json, exitCode, applyStarted, stdout }) {
+  if (!prompter || json || exitCode !== 130) return;
+  stdout.write(`${interruptionMessage(applyStarted)}\n`);
+}
+
+function printTuiEnding({ tui, exitCode, applyStarted, skippedSkills, errorMessage, env, stdout }) {
+  const lines = exitCode === 130 || errorMessage !== null ? tui.deferredSummary() : tui.summary();
+  if (exitCode === 130) lines.push(interruptionMessage(applyStarted));
+  const palette = createPalette(colorEnabled({ env, stream: stdout }));
+  const output = lines.map((line) => {
+    if (typeof line === "string") return line;
+    return palette[line.tone]?.(line.text) ?? line.text;
+  });
+  if (output.length) stdout.write(`${output.join("\n")}\n`);
+  const tone = exitCode === 0 ? "ok" : exitCode === 1 ? "warn" : "error";
+  const reason = exitCode === 1 && skippedSkills ? ` (${skippedSkills} skill${plural(skippedSkills)} skipped)` : "";
+  stdout.write(`${palette[tone](`Exit: ${exitCode}${reason}`)}\n`);
+}
+
+function printEnding(options) {
+  if (!options.tui) {
+    printPlainEnding(options);
+    return;
+  }
+  printTuiEnding(options);
+}
+
 export async function main(argv = process.argv.slice(2), options = {}) {
   const {
     env = process.env, stdin = process.stdin, stdout = process.stdout, stderr = process.stderr,
@@ -1164,6 +1292,8 @@ export async function main(argv = process.argv.slice(2), options = {}) {
   });
   let prompter = null;
   let exitCode = 0;
+  let applyStarted = false;
+  let skippedSkills = 0;
   const controller = new AbortController();
   const finish = (code) => {
     exitCode = code;
@@ -1197,13 +1327,13 @@ export async function main(argv = process.argv.slice(2), options = {}) {
       const useTui = !parsed.flags.json && tuiSupported({ env, stdin, stdout });
       prompter = useTui ? createTuiPrompter(prompterSettings) : createPrompter(prompterSettings);
       if (prompter.isTui) reporter.deferOutput(prompter.deferOutput);
-      const targetFlag = parsed.flags.target ? path.resolve(cwd, parsed.flags.target) : undefined;
-      const target = resolveTarget({ targetFlag, env });
+      const target = prepareReadTarget({ flags: parsed.flags, env, cwd });
       const source = loadSource({ repoRoot: REPOSITORY_ROOT });
       prompter.setContext({
         target: target.skillsDir,
         source: source.commit ?? "unknown",
         sandboxId: env.SKILLS_SANDBOX_ID,
+        hasSnapshots: listSnapshots(target.stateDir).length > 0,
       });
     }
     let requestedCommand = parsed.command;
@@ -1239,7 +1369,12 @@ export async function main(argv = process.argv.slice(2), options = {}) {
       }
       const exit = await runWriteCommand({
         command, flags: parsed.flags, env, cwd, interactive, prompter, reporter,
-        signal: controller.signal, onOp,
+        signal: controller.signal,
+        onOp,
+        onApplyStart: () => { applyStarted = true; },
+        onResult: (result) => {
+          skippedSkills = skippedSkillCount(result);
+        },
       });
       if (exit !== BACK) return finish(controller.signal.aborted ? 130 : exit);
       requestedCommand = null;
@@ -1256,11 +1391,8 @@ export async function main(argv = process.argv.slice(2), options = {}) {
     const tui = prompter?.isTui ? prompter : null;
     prompter?.close();
     const errorMessage = reporter.flushError();
-    if (tui) {
-      const lines = exitCode === 130 || errorMessage !== null ? tui.deferredSummary() : tui.summary();
-      if (exitCode === 130) lines.push("Interrupted.");
-      if (lines.length) stdout.write(`${lines.join("\n")}\n`);
-      stdout.write(`exit ${exitCode}\n`);
-    }
+    printEnding({
+      tui, prompter, json: reporter.json, exitCode, applyStarted, skippedSkills, errorMessage, env, stdout,
+    });
   }
 }

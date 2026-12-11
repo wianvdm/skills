@@ -133,7 +133,7 @@ test("review summarizes operation counts and d reveals file detail", async (t) =
   await press(stdin, "d");
   await press(stdin, "\r");
   assert.equal(await reviewed, "continue");
-  assert.match(text(), /replace 1 · create 1 · delete 0 · keep 3 · snapshot 1 · pending 1/);
+  assert.match(text(), /copy saved · replace 1 · create 1 · delete 0 · keep 3 · pending 1/);
   assert.match(text(), /create SKILL\.md/);
   assert.match(text(), /keep presets\/mine\.md/);
 });
@@ -309,6 +309,16 @@ test("escape on a non-navigable confirm shows a hint and only n declines", async
   assert.doesNotMatch(text(), /Install · step 4 of 4 · Confirm/);
   await press(stdin, "n");
   assert.equal(await confirmed, false);
+});
+
+test("MUST 5 Versions waits for review and exposes its flow footer", async (t) => {
+  const { stdin, prompter, text } = fixture(t);
+  prompter.setContext({ command: "update" });
+  const reviewed = prompter.showVersions(["Skill  Installed  New", "alpha  v1.0.0 -> v1.1.0"], { review: true });
+  await press(stdin, "\r");
+  assert.equal(await reviewed, "continue");
+  assert.match(text(), /Update · step 1 of 3 · Versions/);
+  assert.match(text(), /enter review the update plan · esc back · q quit/);
 });
 
 test("update and restore decision headers omit duplicate step numbers", async (t) => {

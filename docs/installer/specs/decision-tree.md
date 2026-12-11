@@ -155,9 +155,9 @@ Folders in neither the record nor the source are invisible to the installer.
 7. Verify: every applied file matches its planned hash and `SKILL.md` frontmatter parses. Failure -> step 6.
 8. Write the record atomically: baseline is the applied set; kept user files keep their old entry.
 9. Delete pre-images, staging and the journal entry for the skill.
-10. After the last skill: print restart and reconnect notices, release the lock.
+10. After the last skill: JSON retains the restart and reconnect notices in `result.notices`; human output prints the reconnect notice only when an external step changed. Release the lock.
 
-### 6.6 Setup (per selected skill, from source `setup.json` and optional `setup.mjs`)
+### 6.6 Setup (per selected skill, from `installer/skills/<skill>.json`; no per-skill setup code)
 
 1. `requires` (Node version, `gh`, `az`) -> unmet: report with an install hint; never blocks.
 2. `check` steps -> run read-only with a timeout; failure is reported, not fatal.
@@ -166,16 +166,16 @@ Folders in neither the record nor the source are invisible to the installer.
    - foreign -> never touched, reported.
    - unknown -> print how to check by hand.
    - absent or drifted -> print the exact commands for this shell and profile, env shown.
-     - Interactive: `? I ran it, re-check | skip | decline for good`.
+     - Interactive: `? I ran it, check again | Skip for now | Never ask again`.
      - `[ni]` list as pending, exit 1.
 4. Declined steps go in the record so `status` stops raising them.
-5. Presets -> never created; print "copy `assets/preset.example.md` to `presets/<name>.md`" when the skill ships an example and has no presets.
+5. Presets -> never created by setup; when the skill ships an example and has no presets, point to Configure to copy it.
 
 ### 6.7 Remove (per skill)
 
 1. Skill not in the record -> stop; the installer removes only what it manages.
 2. External steps probe as current or drifted -> show the undo command.
-   - Interactive: `? I ran it, re-check | leave registered | cancel`.
+   - Interactive: `? I ran it, check again | Leave it registered | Cancel`.
    - `[ni]` stop with exit 2 unless `--leave-setup`.
 3. Managed files changed by the user -> pinned snapshot, no prompt.
 4. Delete managed files. Protected paths, user files and `keep` entries stay.

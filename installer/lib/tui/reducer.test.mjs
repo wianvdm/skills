@@ -24,6 +24,15 @@ test("select honours its initial value and submits the focused value", () => {
   assert.deepEqual(reduce(state, KEY.ENTER).outcome, { type: "submit", value: "b" });
 });
 
+test("enter on a disabled select row explains why it is disabled", () => {
+  const screen = select({
+    options: [{ value: "restore", label: "Restore", disabled: true, disabledReason: "Restore needs a saved copy." }],
+  });
+  const next = reduce(initialState(screen), KEY.ENTER);
+  assert.equal(next.outcome, null);
+  assert.equal(next.error, "! Restore needs a saved copy.");
+});
+
 test("up and down clamp at both ends without mutating state", () => {
   const initial = initialState(select());
   const unchanged = reduce(initial, KEY.UP);
@@ -58,7 +67,7 @@ test("enter on an empty checkbox shows an error and does not submit", () => {
   const state = initialState(checkbox());
   const next = reduce(state, KEY.ENTER);
   assert.equal(next.outcome, null);
-  assert.match(next.error, /at least one/);
+  assert.equal(next.error, "! Press space to select a skill first.");
   assert.deepEqual(next.checked, []);
 });
 
@@ -160,6 +169,24 @@ test("notice submits continue and cannot go back", () => {
   const initial = initialState(screen);
   assert.deepEqual(reduce(initial, KEY.ENTER).outcome, { type: "submit", value: "continue" });
   assert.match(reduce(initial, KEY.BACK).error, /not available/);
+});
+
+test("MUST 2 disabled skills cannot be selected and empty submit names the recovery key", () => {
+  const screen = checkbox({
+    options: [
+      { value: "a", label: "Alpha", disabled: true },
+      { value: "b", label: "Beta", disabled: true },
+      { value: "c", label: "Gamma" },
+    ],
+  });
+  let state = initialState(screen);
+  state = reduce(state, KEY.SPACE);
+  assert.deepEqual(state.checked, []);
+  state = reduce(state, KEY.ENTER);
+  assert.equal(state.outcome, null);
+  assert.equal(state.error, "! Press space to select a skill first.");
+  state = reduce(state, KEY.ALL);
+  assert.deepEqual(state.checked, ["c"]);
 });
 
 test("keys that do not apply and settled outcomes leave state unchanged", () => {

@@ -7,6 +7,7 @@ import { PassThrough } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { acquireLock } from "./lib/lock.mjs";
+import { stripAnsi } from "./lib/tui/render.mjs";
 import { createSnapshot } from "./lib/snapshot.mjs";
 import {
   makeCliFixture as fixture, read, readInstalledRecord as record, replaceSource, write,
@@ -32,6 +33,15 @@ const SETUP = {
     undo: ["claude", "mcp", "remove", "alpha"],
   }],
 };
+
+function registerSetupProbe(box) {
+  write(box.target, "setup-probe.json", JSON.stringify({
+    registered: {
+      command: process.execPath,
+      args: [path.join(box.target, "alpha", "scripts", "server.mjs"), "--harness", "claude-code"],
+    },
+  }));
+}
 
 class FakeInput extends PassThrough {
   constructor() {
@@ -103,6 +113,7 @@ async function drive(run, args, actions, options = {}) {
     }
     await waitFor(action.text);
     if (action.settle !== false) await delay(SETTLE_MS);
+    action.effect?.();
     stdin.write(action.key);
   }
   const result = await completion;
@@ -155,12 +166,130 @@ test("a full TUI install walk applies only after explicit y and NO_COLOR emits n
   assert.match(result.output, /Install · step 3 of 4 · Plan/);
   assert.match(result.output, /Install · step 4 of 4 · Confirm/);
   assert.match(result.output, /Install · Applying/);
-  assert.match(result.output, /alpha: applied/);
+  assert.match(result.output, /ok\s+alpha\s+applied/);
   assert.doesNotMatch(result.output, /\x1b\[[0-9;]*m/);
   assertRestored(result);
   const restoreIndex = result.output.lastIndexOf(RESTORE_TERMINAL);
-  assert.ok(result.output.indexOf("alpha: applied", restoreIndex) > restoreIndex);
-  assert.ok(result.output.endsWith("Exit: 0\nexit 0\n"));
+  assert.ok(result.output.indexOf("alpha  applied", restoreIndex) > restoreIndex);
+  assert.ok(result.output.endsWith("Exit: 0\n"));
+  assert.equal(stripAnsi(result.output).match(/^Exit: 0$/gm)?.length, 1);
+});
+
+test("MUST 6 apply paints Checking files before validation and staging", async (t) => {
+  const { run } = await fixture(t);
+  const result = await drive(run, ["install"], confirmInstall());
+  assert.equal(result.exit, 0, result.stderr);
+  assert.match(result.output, /Install · Applying[\s\S]*Checking files\.\.\./);
+  assert.ok(result.output.indexOf("Checking files...") < result.output.indexOf("alpha: create"));
+  assertRestored(result);
+});
+
+test("MUST 8 successful TUI ending has one exit line and numbered next steps", async (t) => {
+  const { run } = await fixture(t);
+  const result = await drive(run, ["install"], confirmInstall());
+  assert.equal(result.exit, 0, result.stderr);
+  const restoreIndex = result.output.lastIndexOf(RESTORE_TERMINAL);
+  const summary = stripAnsi(result.output.slice(restoreIndex + RESTORE_TERMINAL.length));
+  assert.equal(summary.match(/^Exit: 0$/gm)?.length, 1, summary);
+  assert.doesNotMatch(summary, /^exit 0$/m);
+  assert.match(summary, /Next[\s\S]*1\. Restart Claude Code to load skill changes\./);
+  assert.doesNotMatch(summary, /Reconnect Claude Code MCP clients/);
+  assert.doesNotMatch(summary, /enter back to menu|enter close/);
+  assertRestored(result);
+});
+
+test("MUST 8 mixed results keep labels, tones, skip reason, and relevant notices", async (t) => {
+  const { box, run } = await fixture(t, {
+    alpha: { version: "v1.0.0", files: { "a.txt": "alpha released" } },
+    beta: { version: "v1.0.0", files: { "b.txt": "beta released" } },
+  });
+  makeAdoptionTarget(box);
+  write(box.target, "beta/SKILL.md", read(box.repo, "skills/beta/SKILL.md"));
+  write(box.target, "beta/b.txt", "beta mine");
+  const result = await drive(run, ["install", "--all"], [
+    { text: "Decision 1 of 2 · alpha", key: ENTER },
+    { text: "Decision 2 of 2 · beta", key: "\x1b[A" },
+    { text: "Save my copy, then install v1.0.0", key: ENTER },
+    { text: "Plan review", key: ENTER },
+    { text: "Apply this plan to", key: "y" },
+  ]);
+  assert.equal(result.exit, 1, result.stderr);
+  assert.match(result.output, /\x1b\[33mskipped\s+alpha/);
+  assert.match(result.output, /\x1b\[32mok\s+beta\s+applied/);
+  assert.doesNotMatch(result.output, /Reconnect Claude Code MCP clients/);
+  const restoreIndex = result.output.lastIndexOf(RESTORE_TERMINAL);
+  const summary = stripAnsi(result.output.slice(restoreIndex + RESTORE_TERMINAL.length));
+  assert.equal(summary.match(/^Exit: 1 \(1 skill skipped\)$/gm)?.length, 1, summary);
+  assert.match(summary, /Next[\s\S]*1\. Restart Claude Code to load skill changes\./);
+  assertRestored(result);
+});
+
+test("MUST 8 a completed external setup step requests MCP reconnect", async (t) => {
+  const { box, run } = await fixture(t, {
+    alpha: { version: "v1.0.0", files: { "a.txt": "a" }, setup: SETUP },
+  });
+  const result = await drive(run, ["install"], [
+    ...confirmInstall(),
+    { text: "external setup is absent", effect: () => registerSetupProbe(box), key: ENTER },
+  ]);
+  assert.equal(result.exit, 0, result.stderr);
+  assert.match(result.output, /Reconnect Claude Code MCP clients after changing external setup\./);
+  assertRestored(result);
+});
+
+test("MUST 8 an already-current external step does not request MCP reconnect", async (t) => {
+  const { box, run } = await fixture(t, {
+    alpha: { version: "v1.0.0", files: { "a.txt": "a" }, setup: SETUP },
+  });
+  registerSetupProbe(box);
+  const result = await drive(run, ["install", "--all"], [
+    { text: "Plan review", key: ENTER },
+    { text: "Apply this plan to", key: "y" },
+  ]);
+  assert.equal(result.exit, 0, result.stderr);
+  assert.doesNotMatch(result.output, /Reconnect Claude Code MCP clients/);
+  assertRestored(result);
+});
+
+test("a drifted external step completed again requests MCP reconnect", async (t) => {
+  const { box, run } = await fixture(t, {
+    alpha: { version: "v1.0.0", files: { "a.txt": "a" }, setup: SETUP },
+  });
+  registerSetupProbe(box);
+  assert.equal((await run(["install", "--all", "--apply"])).exit, 0);
+  write(box.target, "setup-probe.json", JSON.stringify({
+    registered: {
+      command: process.execPath,
+      args: [path.join(box.target, "alpha", "scripts", "server.mjs"), "--harness", "drifted"],
+    },
+  }));
+  replaceSource(box, { alpha: { version: "v1.0.0", files: { "a.txt": "new" }, setup: SETUP } });
+  const result = await drive(run, ["install", "--all"], [
+    { text: "Plan review", key: ENTER },
+    { text: "Apply this plan to", key: "y" },
+    { text: "external setup is drifted", effect: () => registerSetupProbe(box), key: ENTER },
+  ]);
+  assert.equal(result.exit, 0, result.stderr);
+  assert.match(result.output, /Reconnect Claude Code MCP clients after changing external setup\./);
+  assertRestored(result);
+});
+
+test("Ctrl-C during Remove setup reports a stop after changes began", async (t) => {
+  const { box, run } = await fixture(t, {
+    alpha: { version: "v1.0.0", files: { "a.txt": "a" }, setup: SETUP },
+  });
+  registerSetupProbe(box);
+  assert.equal((await run(["install", "--all", "--apply"])).exit, 0);
+  const result = await drive(run, ["remove", "--all"], [
+    { text: "Plan review", key: ENTER },
+    { text: "Remove 1 skill from", key: "y" },
+    { text: "external setup still needs undo", key: CTRL_C },
+  ]);
+  assert.equal(result.exit, INTERRUPTED_EXIT, result.stderr);
+  assert.match(stripAnsi(result.output), /Stopped\. Nothing is left half-written\.\nExit: 130\n$/);
+  assert.doesNotMatch(result.output, /Quit\. Nothing was changed\./);
+  assert.equal(read(box.target, "alpha/a.txt"), "a");
+  assertRestored(result);
 });
 
 test("enter alone on confirm neither applies nor submits", async (t) => {
@@ -171,7 +300,7 @@ test("enter alone on confirm neither applies nor submits", async (t) => {
     { text: "! Press y to apply or n to cancel.", key: "n" },
   ]);
   assert.equal(result.exit, 1, result.stderr);
-  assert.match(result.output, /Not applied/);
+  assert.match(result.output, /Cancelled\. Nothing was changed\./);
   assertNoInstall(box);
   assertRestored(result);
 });
@@ -188,7 +317,7 @@ test("escape on create-directory confirmation shows a hint and only n declines",
   assertRestored(result);
   const restoreIndex = result.combined.lastIndexOf(RESTORE_TERMINAL);
   assert.ok(result.combined.indexOf("Error:", restoreIndex) > restoreIndex, result.combined);
-  assert.ok(result.output.endsWith("exit 3\n"));
+  assert.match(stripAnsi(result.output), /Exit: 3\n$/);
 });
 
 test("lock diagnostics stay in the confirm frame and final summary", async (t) => {
@@ -212,7 +341,7 @@ test("lock diagnostics stay in the confirm frame and final summary", async (t) =
   assert.doesNotMatch(result.stderr, /Lock held by/);
   const summary = result.output.slice(restoreIndex + RESTORE_TERMINAL.length);
   assert.equal(summary.split("Lock held by").length - 1, 1, result.output);
-  assert.match(summary, /Lock held by [^\n]+\nexit 3\n/);
+  assert.match(stripAnsi(summary), /Lock held by [^\n]+\nExit: 3\n/);
 });
 
 test("notices render in the next TUI frame and summary but retain plain output", async (t) => {
@@ -229,7 +358,7 @@ test("notices render in the next TUI frame and summary but retain plain output",
   const frames = beforeRestore.split("\x1b[H\x1b[2J").filter((frame) => frame.includes("Corrupt record set aside:"));
   assert.equal(frames.length, 1, result.output);
   assert.ok(frames[0].indexOf("Corrupt record set aside:") < frames[0].lastIndexOf("Plan review"), frames[0]);
-  assert.match(result.output.slice(restoreIndex + RESTORE_TERMINAL.length), /Corrupt record set aside: [^\n]+\nInterrupted\.\nexit 130\n/);
+  assert.match(stripAnsi(result.output.slice(restoreIndex + RESTORE_TERMINAL.length)), /Corrupt record set aside: [^\n]+\nQuit\. Nothing was changed\.\nExit: 130\n/);
   assert.doesNotMatch(result.stderr, /Corrupt record set aside:/);
 
   const plainFixture = await fixture(t);
@@ -345,8 +474,8 @@ for (const keyName of ["q", "ctrl-c"]) {
     assertNoInstall(box);
     assertRestored(result);
     const restoreIndex = result.output.lastIndexOf(RESTORE_TERMINAL);
-    assert.ok(result.output.indexOf("Interrupted.", restoreIndex) > restoreIndex);
-    assert.ok(result.output.endsWith("Interrupted.\nexit 130\n"));
+    assert.ok(result.output.indexOf("Quit. Nothing was changed.", restoreIndex) > restoreIndex);
+    assert.match(stripAnsi(result.output), /Quit\. Nothing was changed\.\nExit: 130\n$/);
   });
 
   test(`${keyName} at Skills exits 130 and releases the lock`, async (t) => {
@@ -398,10 +527,12 @@ for (const keyName of ["q", "ctrl-c"]) {
     const { box, run } = await fixture(t);
     const result = await drive(run, ["install"], [
       ...confirmInstall(),
-      { immediate: true, key },
+      { text: "Checking files...", key, settle: false },
     ]);
     assert.equal(result.exit, INTERRUPTED_EXIT, result.stderr);
     assertNoInstall(box, result.output);
+    assert.match(stripAnsi(result.output), /Stopped\. Nothing is left half-written\.\nExit: 130\n$/);
+    assert.doesNotMatch(result.output, /Quit\. Nothing was changed\./);
     assertRestored(result);
   });
 
@@ -490,6 +621,121 @@ test("item 20 applies one repeated answer per remaining skill", async (t) => {
   assertRestored(result);
 });
 
+test("Restore is enabled when saved copies exist", async (t) => {
+  const { box, run } = await fixture(t);
+  assert.equal((await run(["install", "--all", "--apply"])).exit, 0);
+  createSnapshot({
+    stateDir: box.stateDir,
+    skill: "alpha",
+    fromDir: path.join(box.target, "alpha"),
+    files: ["SKILL.md", "a.txt"],
+    pinned: true,
+    version: "v1.0.0",
+    reason: "menu test",
+  });
+  const actions = Array.from({ length: 5 }, () => ({ text: "Choose a command.", key: DOWN }));
+  actions.push(
+    { text: "Choose a command.", key: ENTER },
+    { text: "Restore · step 1 of 4 · Skills", key: "q" },
+  );
+  const result = await drive(run, [], actions);
+  assert.equal(result.exit, INTERRUPTED_EXIT, result.stderr);
+  assert.match(result.output, /Restore · step 1 of 4 · Skills/);
+  assert.doesNotMatch(result.output, /! Restore needs a saved copy\./);
+  assertRestored(result);
+});
+
+test("MUST 2 Restore is disabled without saved copies and Remove cannot select unmanaged skills", async (t) => {
+  const { run } = await adoptionFixture(t);
+  const actions = Array.from({ length: 4 }, () => ({ text: "Choose a command.", key: DOWN }));
+  actions.push(
+    { text: "Choose a command.", key: ENTER },
+    { text: "not installed by this tool", key: " " },
+    { text: "not installed by this tool", key: ENTER },
+    { text: "! Press space to select a skill first.", key: "q" },
+  );
+  const result = await drive(run, [], actions);
+  assert.equal(result.exit, INTERRUPTED_EXIT, result.stderr);
+  assert.match(result.output, /Restore[\s\S]*no saved copies/);
+  const menuFrames = result.output.split("\x1b[H\x1b[2J").filter((frame) => frame.includes("Choose a command."));
+  assert.ok(menuFrames.every((frame) => (frame.match(/no saved copies/g) ?? []).length === 1));
+  assert.match(result.output, /Remove · step 1 of 4 · Skills[\s\S]*alpha[^\n]*not installed by this tool/);
+  assert.match(result.output, /! Press space to select a skill first\./);
+  assertRestored(result);
+});
+
+test("MUST 2 a blocked Remove explains recovery and returns to its picker", async (t) => {
+  const { run } = await adoptionFixture(t);
+  const result = await drive(run, ["remove", "--skill", "alpha"], [
+    { text: "Remove · Cannot continue", key: ENTER },
+    { text: "Remove · step 1 of 4 · Skills", key: "q" },
+  ]);
+  assert.equal(result.exit, INTERRUPTED_EXIT, result.stderr);
+  assert.match(result.output, /! alpha was not installed by this tool, so it cannot be removed here\./);
+  assert.match(result.output, /To manage it, run Install and choose "Save my copy, then install"\./);
+  assert.match(result.output, /enter back to skills · q quit/);
+  assertRestored(result);
+});
+
+test("MUST 2 q on a blocked Remove keeps the blocked exit code", async (t) => {
+  const { run } = await adoptionFixture(t);
+  const result = await drive(run, ["remove", "--skill", "alpha"], [
+    { text: "Remove · Cannot continue", key: "q" },
+  ]);
+  assert.equal(result.exit, 2, result.stderr);
+  assert.match(stripAnsi(result.output), /! alpha was not installed by this tool[\s\S]*Exit: 2\n$/);
+  assertRestored(result);
+});
+
+test("MUST 5 Update retains versions on the comparison, plan, detail, and result", async (t) => {
+  const { box, run } = await fixture(t);
+  assert.equal((await run(["install", "--all", "--apply"])).exit, 0);
+  write(box.target, "alpha/a.txt", "mine");
+  replaceSource(box, { alpha: { version: "v1.1.0", files: { "a.txt": "new" } } });
+  const result = await drive(run, ["update", "--source", box.repo], [
+    { text: "enter review the update plan · esc back · q quit", key: ENTER },
+    { text: "Decision 1 of 1 · alpha", key: "\x1b[A" },
+    { text: "Save my copy, then update", key: ENTER },
+    { text: "Plan review", key: "d" },
+    { text: "conflicts: a.txt", key: "d" },
+    { text: "Plan review", key: ENTER },
+    { text: "Apply this plan to", key: "y" },
+  ]);
+  assert.equal(result.exit, 0, result.stderr);
+  assert.match(result.output, /Skill\s+Installed\s+New[\s\S]*alpha\s+v1\.0\.0\s+v1\.1\.0/);
+  assert.match(result.output, /alpha: install · v1\.0\.0 -> v1\.1\.0[^\n]*copy saved/);
+  assert.match(result.output, /version: v1\.0\.0 -> v1\.1\.0[\s\S]*conflicts: a\.txt/);
+  const planFrame = result.output.split("\x1b[H\x1b[2J").find((frame) => {
+    return frame.includes("Update · step 2 of 3 · Plan") && frame.includes("copy saved");
+  });
+  assert.match(planFrame, /Skill[\s\S]*Installed[\s\S]*New[\s\S]*alpha[\s\S]*v1\.0\.0[\s\S]*v1\.1\.0[\s\S]*alpha[\s\S]*v1\.0\.0 -> v1\.1\.0[\s\S]*copy saved/);
+  assert.match(result.output, /Update · Done[\s\S]*ok\s+alpha\s+applied · v1\.0\.0 -> v1\.1\.0/);
+  assert.match(result.output, /enter review the update plan · esc back · q quit/);
+  assertRestored(result);
+});
+
+test("MUST 5 Check reviews versions and an unchanged Update has a clear ending", async (t) => {
+  const { box, run } = await fixture(t);
+  assert.equal((await run(["install", "--all", "--apply"])).exit, 0);
+  replaceSource(box, { alpha: { version: "v1.1.0", files: { "a.txt": "new" } } });
+  const checked = await drive(run, ["check", "--source", box.repo], [
+    { text: "enter close · q quit", key: ENTER },
+  ]);
+  assert.equal(checked.exit, 1, checked.stderr);
+  assert.match(checked.output, /alpha\s+v1\.0\.0\s+v1\.1\.0/);
+  assert.match(checked.output, /enter close · q quit/);
+  assert.doesNotMatch(checked.output, /enter back to menu/);
+  assertRestored(checked);
+
+  replaceSource(box, { alpha: { version: "v1.0.0", files: { "a.txt": "a" } } });
+  const current = await drive(run, ["update", "--source", box.repo], [
+    { text: "Everything is up to date.", key: ENTER },
+  ]);
+  assert.equal(current.exit, 0, current.stderr);
+  assert.doesNotMatch(current.output, /No skill updates\./);
+  assertRestored(current);
+});
+
 test("the command menu is first and Status alone renders and summarizes the table", async (t) => {
   const { box, run } = await fixture(t);
   const result = await drive(run, [], [{ text: "Choose a command.", key: ENTER }], {
@@ -505,7 +751,7 @@ test("the command menu is first and Status alone renders and summarizes the tabl
   assertRestored(result);
   const restoreIndex = result.output.lastIndexOf(RESTORE_TERMINAL);
   assert.ok(result.output.indexOf("Snapshot disk use:", restoreIndex) > restoreIndex);
-  assert.ok(result.output.endsWith("exit 0\n"));
+  assert.match(stripAnsi(result.output), /Exit: 0\n$/);
 });
 
 test("apply and JSON on a TTY never enter the alternate screen", async (t) => {

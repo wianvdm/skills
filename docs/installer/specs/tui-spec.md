@@ -12,23 +12,34 @@ Evidence: the user's second live pass, a PowerShell transcript and a Claude Code
 - B3 printed MCP command lacks a space before `--harness` (line 182): fix command rendering + test that the printed command round-trips through PowerShell/cmd quoting.
 
 ## TUI (TTY only; zero dependencies: readline.emitKeypressEvents, raw mode, ANSI)
-- Wizard with steps, header shows `step n of m · <step name>`, target and source commit:
-  1. Command (status / install / remove / restore / sandbox)
-  2. Skills (checkbox list: name, source version, state, what will happen, protected/kept file hints)
-  3. Per-skill decisions only where needed (adopt: snapshot-then-update / leave unmanaged; conflict: override / save-mine / keep-mine; version gates; busy; linked), each option with a one-line consequence
-  4. Plan review: grouped per skill with counts (replace, create, delete, keep, snapshot, pending); detail view on a key
-  5. Confirm: explicit `y`; Enter alone never confirms
-  6. Apply progress + result summary
-  7. Setup steps (check results, external steps with exact copy-ready commands; recheck/skip/decline)
-- Navigation: up/down move, space toggles, `a` all/none in lists, enter continues, esc back one step (no writes before confirm), q / ctrl-c quit (exit 130, nothing half-written).
+- Wizard header shows the target and source commit and names the command on every screen. Flow headers use `<Command> · step k of n · <Name>` with per-flow counts:
+  - Install and Remove: Skills 1 of 4, Decide 2 of 4 when needed, Plan 3 of 4, Confirm 4 of 4.
+  - Update: Versions 1 of 3, Decide without a step number, Plan 2 of 3, Confirm 3 of 3.
+  - Restore: Skills 1 of 4, Snapshot 2 of 4, Decide without a step number, Plan 3 of 4, Confirm 4 of 4.
+  - Check: Versions 1 of 1. Configure: Skill 1 of 2, Done 2 of 2.
+  - Applying, Done and Setup use activity headers without a wizard step number. Setup adds its own `Setup · k of n · skill/step` position. Non-apply confirms use `<Command> · Confirm`.
+- Command menu: status / check / update / install / remove / restore / configure / sandbox. Restore is disabled when there are no saved copies.
+- Skills: checkbox list with name, source version, state, what will happen and protected/kept file hints. Remove makes only actionable skills selectable and disables skills not installed by this tool with a reason.
+- Blocked plan: show the reason on a `<Command> · Cannot continue` notice instead of a dead-end plan review. Install, Remove and Restore use `enter back to skills · q quit`; Update uses `enter close · q quit`. Enter returns only to the picker for Install, Remove and Restore. `q` exits 2 and retains the reason in the main-screen summary.
+- Decisions: one screen per needed adoption, conflict, version-gate, busy or linked decision. Each shows `Decision k of n · skill`, a consequence under every option and `(default)` on the default. Adoption and conflict screens also show the differing or conflicting files and human labels:
+  - Adoption: `Save my copy, then install vX` / `Leave it as it is`.
+  - Conflict: `Use the new version (my changes are overwritten)` / `Save my copy, then update` / `Keep my files (skip this update)`.
+  - Repeated adoption and conflict decisions add `Same answer for the remaining N skills` after the default. Space toggles the row; the chosen answer is still recorded separately for every skill.
+- Check / Update: the Versions screen lists installed and new versions in aligned columns. Update uses `Update · step 1 of 3 · Versions`. Before remote work, write and await `Checking <remote-or-source> for new versions...`; a local `--source` names its path. Update plan rows and its result show `from -> to`. Check and an unchanged Update end with `enter close · q quit`.
+- Plan review: grouped per skill with versions, counts (replace, create, delete, keep, pending), and `copy saved` when applicable; detail view on `d`.
+- Confirm: `Apply this plan to <target>?`, or `Remove n skills from <target>?` for Remove, with per-skill counts and target recap. Rows are `y Apply now`, `n Cancel, change nothing` and `esc Back to the plan`. Enter shows `! Press y to apply or n to cancel.`; there is no standing Enter-alone hint.
+- Apply: write and await `Checking files...` before validation and staging, then show progress and a result summary.
+- Result: tone result rows green/yellow/red while keeping their text labels. Leaving prints one coloured `Exit: n` on the main screen, with the skip reason when applicable. `q` before apply prints `Quit. Nothing was changed.`; Ctrl-C during apply prints `Stopped. Nothing is left half-written.`; cancelling prints `Cancelled. Nothing was changed.` The `Next` list is numbered. The MCP reconnect notice stays outside `Next` and appears in human output only when an external step changed; JSON retains it in `result.notices`. Point preset hints at Configure. Done does not wait for a key and shows no key footer.
+- Setup: check results and external steps with exact copy-ready commands. Say `Run this in another terminal.` Wrap `Run:` and `Undo:` commands without cutting them. PgUp/PgDn scroll the command payload; up/down move through `I ran it, check again` / `Skip for now` / `Never ask again`, with the skip and decline consequences visible.
+- Navigation: up/down move, space toggles, `a` all/none in lists, enter continues, esc back one step (no writes before confirm), q / ctrl-c quit (exit 130, nothing half-written), except `q` on Cannot continue exits 2.
 - Only listed options are selectable; no typed answers. Input arriving before a screen finishes rendering is discarded.
 - Colour by meaning: green applied/clean, yellow held/pending/conflict, red errors/stops, cyan headings/selection, dim protected/user-owned. Honour NO_COLOR and FORCE_COLOR; plain fallback when ANSI is unsupported or the terminal is too narrow/dumb.
 - Screen redraw: in-place (cursor control), restores terminal state (raw mode off, cursor shown) on every exit path incl. errors and signals.
 - Status as a readable table with coloured states.
 
 ## Non-TTY / non-interactive (unchanged contract)
-- Flags, `--apply`, `--json`, exit codes 0/1/2/3/130 unchanged. Never shows the TUI.
-- Prompt fallback (piped stdin but interactive intent): numbered options only; invalid answer -> error + re-ask (max 3), never default silently.
+- Flags, `--apply`, `--json`, exit codes 0/1/2/3/130 unchanged. Never shows the TUI. Human phase lines go to stderr so stdout stays parseable; JSON emits no phase line.
+- Prompt fallback (piped stdin but interactive intent): numbered options only; invalid answer -> error + re-ask (max 3), never default silently. Confirm accepts the displayed `1` / `2` as well as `y` / `n`; its error lists the same accepted inputs.
 
 ## `sandbox` command
 - `install.mjs sandbox [--from <path>] [--seed real|empty]`: create a temp CLAUDE_CONFIG_DIR (`<tmp>/skills-sandbox-<id>/`), seed skills read-only-copied from the real target (default) or empty, set up an isolated ORCHESTRATE_STATE_DIR, then open the TUI (or run the given subcommand) against it.

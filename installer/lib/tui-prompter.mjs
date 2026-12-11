@@ -1,4 +1,4 @@
-import { renderResult, renderStatus } from "./output.mjs";
+import { renderResult, renderStatus, resultVersion } from "./output.mjs";
 import { sandboxSetupLines } from "./sandbox.mjs";
 import { currentShellCommands, wrapCommand } from "./shell-command.mjs";
 import { MIN_COLUMNS, MIN_ROWS } from "./tui/color.mjs";
@@ -44,6 +44,8 @@ function selectOption(option) {
     detail: option.consequence ?? option.detail,
     tone: option.tone,
     repeat: option.repeat,
+    disabled: option.disabled,
+    disabledReason: option.disabledReason,
   };
 }
 
@@ -85,12 +87,15 @@ function stateTone(state) {
 
 function skillOption(skill) {
   const hints = Array.isArray(skill.hints) ? skill.hints.join("; ") : skill.hints;
+  const reason = skill.disabledReason ? ` · ${skill.disabledReason}` : "";
   return {
     value: skill.name,
-    label: `${skill.name} · ${skill.version ?? "none"} · ${skill.state} · ${skill.action}`,
+    label: `${skill.name} · ${skill.version ?? "none"} · ${skill.state} · ${skill.action}${reason}`,
     detail: hints || undefined,
-    tone: stateTone(skill.state),
+    tone: skill.disabled ? "dim" : stateTone(skill.state),
     checked: Boolean(skill.checked),
+    disabled: Boolean(skill.disabled),
+    disabledReason: skill.disabledReason,
   };
 }
 
@@ -106,18 +111,21 @@ function keepCount(skill) {
 
 function planSummary(plan) {
   if (plan.prune) return [{ text: `Prune ${plan.prune.candidates.length} snapshots`, tone: "warn" }];
-  return plan.skills.map((skill) => ({
-    text: `${skill.name}: ${skill.action} · replace ${skill.ops.filter((op) => op.op === "replace").length} · create ${skill.ops.filter((op) => op.op === "create").length} · delete ${skill.ops.filter((op) => op.op === "delete").length} · keep ${keepCount(skill)} · snapshot ${skill.snapshots.length} · pending ${pendingCount(skill)}`,
+  const rows = plan.skills.map((skill) => ({
+    text: `${skill.name}: ${skill.action} · ${skill.version?.from ?? "none"} -> ${skill.version?.to ?? "none"}${skill.snapshots.length ? " · copy saved" : ""} · replace ${skill.ops.filter((op) => op.op === "replace").length} · create ${skill.ops.filter((op) => op.op === "create").length} · delete ${skill.ops.filter((op) => op.op === "delete").length} · keep ${keepCount(skill)} · pending ${pendingCount(skill)}`,
     tone: ["hold", "skip"].includes(skill.action) ? "warn" : null,
   }));
+  return rows.length ? ["Skill · Installed · New", ...rows] : rows;
 }
 
 function planDetail(plan) {
   const lines = [];
   for (const skill of plan.skills) {
     lines.push({ text: `${skill.name}: ${skill.action} (${skill.state}); ${skill.reason}`, tone: "heading" });
+    lines.push(`  version: ${skill.version?.from ?? "none"} -> ${skill.version?.to ?? "none"}`);
+    if (skill.conflicts?.length) lines.push(`  conflicts: ${skill.conflicts.join(", ")}`);
     for (const operation of skill.ops) lines.push(`  ${operation.op} ${operation.path}${operation.to ? ` -> ${operation.to}` : ""}`);
-    for (const snapshot of skill.snapshots) lines.push(`  snapshot ${snapshot.from}: ${snapshot.files.length} files; ${snapshot.reason}`);
+    for (const snapshot of skill.snapshots) lines.push(`  saved copy ${snapshot.from}: ${snapshot.files.length} files; ${snapshot.reason}`);
     for (const path of skill.userOwned) lines.push({ text: `  keep ${path}`, tone: "dim" });
     for (const path of skill.extras) lines.push({ text: `  extra ${path}`, tone: "dim" });
     if (skill.pending?.delete) lines.push("  pending delete upstream copies");
@@ -128,8 +136,22 @@ function planDetail(plan) {
   return lines;
 }
 
-function resultLines(result) {
-  return renderResult(result).trimEnd().split("\n");
+function resultLine(item, plan) {
+  const suffix = `${resultVersion(item, plan)}${item.error ? `; ${item.error}` : ""}`;
+  if (item.status === "applied" && !item.error) return { text: `ok  ${item.name}  applied${suffix}`, tone: "ok" };
+  if (item.status === "skipped") return { text: `skipped  ${item.name}${suffix}`, tone: "warn" };
+  return { text: `error  ${item.name}  ${item.status}${suffix}`, tone: "error" };
+}
+
+function resultLines(result, plan, externalChanged) {
+  if (!result) return [{ text: renderResult(null).trimEnd(), tone: null }];
+  const rows = (result.results ?? []).map((item) => resultLine(item, plan));
+  const remainder = renderResult(
+    { ...result, results: [] },
+    { includeExit: false, plan, externalChanged },
+  ).trimEnd();
+  if (remainder === "No changes applied." && rows.length) return rows;
+  return [...rows, ...remainder.split("\n")];
 }
 
 function fileCounts(skill) {
@@ -205,6 +227,10 @@ export function createTuiPrompter({ stdin, stdout, env, signal, onInterrupt }) {
     stdin.removeListener("data", onIdleData);
     progressLines = [];
     const outcome = await terminal.prompt(screen, customHeader ?? flowHeader(stepName));
+    if (outcome.type === "quit" && screen.quitValue !== undefined) {
+      watchIdleInput();
+      return screen.quitValue;
+    }
     if (outcome.type === "back") {
       watchIdleInput();
       return BACK;
@@ -225,7 +251,17 @@ export function createTuiPrompter({ stdin, stdout, env, signal, onInterrupt }) {
 
   async function selectCommand() {
     setContext({ command: null });
-    const options = COMMAND_OPTIONS.filter((option) => !env.SKILLS_SANDBOX_ROOT || option.value !== "sandbox");
+    const options = COMMAND_OPTIONS
+      .filter((option) => !env.SKILLS_SANDBOX_ROOT || option.value !== "sandbox")
+      .map((option) => option.value === "restore" && context.hasSnapshots === false
+        ? {
+          ...option,
+          disabled: true,
+          disabledReason: "Restore needs a saved copy.",
+          label: `${option.label} · no saved copies`,
+          detail: "Restore needs a saved copy.",
+        }
+        : option);
     return request({
       kind: "select", title: "Command", prompt: "Choose a command.", options, back: false,
     });
@@ -335,11 +371,38 @@ export function createTuiPrompter({ stdin, stdout, env, signal, onInterrupt }) {
     return terminal.print(progressLines, activityHeader("Applying"));
   }
 
-  function showResult(result) {
-    const lines = resultLines(result);
+  function showResult(result, plan = null, { externalChanged = false } = {}) {
+    const lines = resultLines(result, plan, externalChanged);
     const hasApplyResult = result && (result.results?.length > 0 || result.removed !== undefined);
     const outputHeader = hasApplyResult ? activityHeader("Done") : flowHeader(null);
     return terminal.print(lines, outputHeader);
+  }
+
+  function showVersions(lines, { review = false } = {}) {
+    return request({
+      kind: "notice",
+      title: "Versions",
+      lines,
+      back: review,
+      footer: review ? "enter review the update plan · esc back · q quit" : "enter close · q quit",
+    }, "Versions");
+  }
+
+  function showBlocked(lines, { returnToPicker }) {
+    deferOutput(lines.filter((line) => typeof line === "object" && line.tone === "error"));
+    return request({
+      kind: "notice",
+      title: "Cannot continue",
+      lines,
+      back: false,
+      footer: returnToPicker ? "enter back to skills · q quit" : "enter close · q quit",
+      quitValue: "quit",
+    }, null, activityHeader("Cannot continue"));
+  }
+
+  function showPhase(text, stepName = "Versions") {
+    const header = stepName === "Applying" ? activityHeader(stepName) : flowHeader(stepName);
+    return terminal.print([{ text, tone: "selected" }], header);
   }
 
   function showStatus(status) {
@@ -384,6 +447,9 @@ export function createTuiPrompter({ stdin, stdout, env, signal, onInterrupt }) {
     showResult,
     showStatus,
     showNotice,
+    showVersions,
+    showBlocked,
+    showPhase,
     deferOutput,
     summary,
     deferredSummary,

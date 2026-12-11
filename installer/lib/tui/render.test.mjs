@@ -61,7 +61,7 @@ test("checkbox frame snapshot includes toggles and an error hint", () => {
     "> [ ] Alpha",
     "    Will be updated.",
     "  [ ] Beta",
-    "Select at least one option.",
+    "! Press space to select a skill first.",
     "up/down move · space toggle · a all/none · enter continue...",
   ]);
 });

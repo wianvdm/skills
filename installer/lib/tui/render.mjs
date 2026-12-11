@@ -117,7 +117,7 @@ function optionLine(screen, state, index) {
   const checkbox = screen.kind === "checkbox" || option.repeat ? ` [${checked ? "x" : " "}]` : "";
   return {
     text: `${marker}${checkbox} ${option.label}`,
-    tone: focused ? "selected" : option.tone ?? null,
+    tone: option.disabled ? "dim" : focused ? "selected" : option.tone ?? null,
   };
 }
 

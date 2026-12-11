@@ -116,11 +116,20 @@ test("check exits 0 when unchanged and 1 with the specified JSON when one skill 
     { name: "alpha", installed: "v1.0.0", available: "v1.1.0", changed: true },
     { name: "beta", installed: "v2.0.0", available: "v2.0.0", changed: false },
   ]);
+  assert.doesNotMatch(changed.stdout, /Checking .* for new versions/);
+  assert.doesNotMatch(changed.stderr, /Checking .* for new versions/);
 
   const human = run(box, ["check", "--remote", box.url]);
   assert.equal(human.status, 1, human.stderr);
+  assert.match(human.stderr, /Checking .* for new versions\.\.\./);
+  assert.doesNotMatch(human.stdout, /Checking .* for new versions/);
   assert.match(human.stdout, /Installer 1\.1\.0 -> 1\.2\.0 available: npx --yes github:wianvdm\/skills@latest or git pull/);
   assert.match(human.stdout, /beta: up to date \(v2\.0\.0\)/);
+
+  const local = run(box, ["check", "--source", box.repo]);
+  assert.equal(local.status, 1, local.stderr);
+  assert.ok(local.stderr.includes(`Checking ${path.resolve(box.repo)} for new versions...`), local.stderr);
+  assert.doesNotMatch(local.stderr, /Checking https:\/\/github\.com/);
 });
 
 test("check exits 0 and prints the notice when only the installer changed", (t) => {
@@ -177,6 +186,11 @@ test("update plans and applies only changed skills without fetching unchanged bl
   const applied = run(box, ["update", "--remote", box.url, "-y", "--json"]);
   assert.equal(applied.status, 0, applied.stderr);
   assert.deepEqual(applied.json().result.results.map((result) => [result.name, result.status]), [["alpha", "applied"]]);
+  assert.deepEqual(applied.json().result.notices, [
+    "alpha: copy assets/preset.example.md to presets/<name>.md",
+    "Restart Claude Code to load skill changes.",
+    "Reconnect Claude Code MCP clients after changing external setup.",
+  ]);
   assert.equal(read(box.target, "alpha/a.txt"), "alpha new");
   assert.equal(read(box.target, "beta/b.txt"), "beta same");
   assert.equal(readInstalledRecord(box).skills.alpha.version, "v1.1.0");

@@ -1,6 +1,6 @@
 import { KEY } from "./keys.mjs";
 
-const CHECKBOX_EMPTY_ERROR = "Select at least one option.";
+const CHECKBOX_EMPTY_ERROR = "! Press space to select a skill first.";
 const BACK_DISABLED_ERROR = "Back is not available on this screen.";
 const CONFIRM_ERROR = "Press y to confirm or n to decline.";
 const APPLY_CONFIRM_ERROR = "! Press y to apply or n to cancel.";
@@ -18,6 +18,11 @@ function error(state, message) {
 
 function hasOptions(screen) {
   return screen.kind === "select" || screen.kind === "checkbox";
+}
+
+function disabledOptionError(state, option) {
+  const reason = option.disabledReason ?? "This option is not available";
+  return error(state, `! ${reason}${reason.endsWith(".") ? "" : "."}`);
 }
 
 function scrollLineCount(state) {
@@ -56,6 +61,7 @@ function toggle(state) {
   if (state.screen.kind !== "checkbox") return state;
   const selected = state.screen.options[state.cursor];
   if (!selected) return state;
+  if (selected.disabled) return { ...state, error: null };
   const checked = new Set(state.checked);
   if (checked.has(selected.value)) checked.delete(selected.value);
   else checked.add(selected.value);
@@ -68,8 +74,9 @@ function toggle(state) {
 
 function toggleAll(state) {
   if (state.screen.kind !== "checkbox") return state;
-  const allChecked = state.screen.options.length > 0 && state.checked.length === state.screen.options.length;
-  const checked = allChecked ? [] : state.screen.options.map((option) => option.value);
+  const enabled = state.screen.options.filter((option) => !option.disabled);
+  const allChecked = enabled.length > 0 && state.checked.length === enabled.length;
+  const checked = allChecked ? [] : enabled.map((option) => option.value);
   return { ...state, checked, error: null };
 }
 
@@ -82,6 +89,7 @@ function submit(state) {
   if (screen.kind === "select") {
     const selected = screen.options[state.cursor];
     if (!selected) return state;
+    if (selected.disabled) return disabledOptionError(state, selected);
     if (selected.repeat) return toggleRepeat(state);
     const value = { type: "submit", value: selected.value };
     if (screen.repeatOffer) value.repeat = state.applyToRemaining;
@@ -97,7 +105,7 @@ function submit(state) {
 export function initialState(screen) {
   const options = screen.options ?? [];
   const initial = options.findIndex((option) => option.value === screen.initial);
-  const checked = options.filter((option) => option.checked).map((option) => option.value);
+  const checked = options.filter((option) => option.checked && !option.disabled).map((option) => option.value);
   return {
     screen,
     cursor: initial < 0 ? 0 : initial,

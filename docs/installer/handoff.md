@@ -39,7 +39,7 @@ Done and verified; everything was uncommitted until this PR.
 - **Safety engine:** plan then apply, 17-row per-file decision table, adoption, held/pending, snapshots, journal and rollback, locks, CRLF/BOM-normalised hashing, case-insensitive paths, protected and keep paths, busy probes, disk-space gate.
 - **Manifests** in `installer/skills/<name>.json` (12, schema 2), never installed into skill folders. Declarative orchestrate MCP probe and command template with an env allowlist (sensitive names rejected).
 - **Remote:** partial-clone cache of main, per-skill version compare, only changed skills fetched. `installer/version-check.mjs` enforces the CI bump rule.
-- **TUI:** alternate screen, wizard steps, arrow/space/esc navigation, only listed options, explicit `y` confirm, colour by meaning, `NO_COLOR`/`FORCE_COLOR`, numbered fallback. Paste and stray input are rejected.
+- **TUI:** alternate screen, per-flow wizard steps, arrow/space/esc navigation, only listed options, explicit `y` confirm, colour by meaning, `NO_COLOR`/`FORCE_COLOR`, numbered fallback. Paste and stray input are rejected. Council MUST 1, 3, 4 and 7 plus item 20 are implemented in G1 `924cc14` and G2 `6c8ccff`; G3 covers MUST 2, 5, 6 and 8 and is pending on `feat/installer`.
 - **`sandbox`** command for safe trials.
 - **New skill** `skills/wian-skills-setup` v1.0.0.
 - **Tests:** installer 453 (451 pass, 2 skip), repo-check ok, skill suites green, PTY acceptance 27/27, smoke-test gallery 19/19. The user's real skills folder was never modified.
@@ -47,9 +47,7 @@ Done and verified; everything was uncommitted until this PR.
 
 ## Open and next, in order
 
-1. Apply the TUI council's MUST items ([tui-council.md](tui-council.md)), then the SHOULD items. Owner decisions needed first:
-   - (a) Menu loop: return to the menu after read-only commands? The spec semantics (decision tree 6.0) are one command per run.
-   - (b) A "same answer for the remaining N" option.
+1. Finish G3 for TUI council MUST 2, 5, 6 and 8, then apply the SHOULD items ([tui-council.md](tui-council.md)). MUST 1, 3, 4 and 7 plus item 20 landed in G1 `924cc14` and G2 `6c8ccff`; item 20 keeps one recorded decision per skill. The remaining owner decision is the menu loop: return to the menu after read-only commands, or keep decision tree 6.0's one command per run?
 2. Re-capture the smoke-test gallery and have the user review it.
 3. Merge this PR; verify `check` and `update` live against GitHub main.
 4. README plus install, usage and preset guides.

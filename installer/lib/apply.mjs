@@ -15,7 +15,7 @@ import {
 import { verifyFingerprint } from "./plan.mjs";
 import { findRecordKey, writeRecord } from "./record.mjs";
 import { createSnapshot } from "./snapshot.mjs";
-import { parseFrontmatter } from "./source.mjs";
+import { frontmatterVersion, parseFrontmatter } from "./source.mjs";
 
 const DISK_SPACE_MARGIN = 1.2;
 const ERROR_EXIT = 3;
@@ -436,19 +436,32 @@ function copyPreimages({skill, ops, indexOffset = 0, context}) {
 
 function prepareSnapshots(skill, context) {
   for (const snapshot of skill.snapshots) {
+    const fromDir = snapshot.from === "pending" ? pendingDir(skill, context) : skillDir(skill, context);
     createSnapshot({
       stateDir: context.stateDir,
       skill: skill.name,
-      fromDir: snapshot.from === "pending" ? pendingDir(skill, context) : skillDir(skill, context),
+      fromDir,
       files: snapshot.files,
       pinned: snapshot.pinned,
-      version: skill.version?.from ?? skill.version?.to ?? null,
+      version: snapshot.reason === "adopt" ? adoptedVersion(fromDir) : skill.version?.from ?? skill.version?.to ?? null,
       reason: snapshot.reason,
       record: snapshot.record,
       now: context.now,
       fs: context.fs,
     });
   }
+}
+
+function adoptedVersion(fromDir) {
+  const skillMarkdown = resolveContained(fromDir, "SKILL.md");
+  let text;
+  try {
+    text = readFileSync(skillMarkdown, "utf8");
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  }
+  return frontmatterVersion(text);
 }
 
 async function applyPreparedSkill({item, context, record}) {

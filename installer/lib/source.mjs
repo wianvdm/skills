@@ -26,6 +26,42 @@ function scalar(value) {
   return trimmed;
 }
 
+function optionalScalar(value) {
+  const trimmed = value.trim();
+  if (trimmed.startsWith('"')) {
+    if (!/^"(?:[^"\\\u0000-\u001F]|\\(?:["\\/bfnrt]|u[\da-fA-F]{4}))*"$/.test(trimmed)) return null;
+    return JSON.parse(trimmed);
+  }
+  if (trimmed.startsWith("'")) {
+    if (!/^'(?:[^']|'')*'$/.test(trimmed)) return null;
+    return trimmed.slice(1, -1).replaceAll("''", "'");
+  }
+  return trimmed || null;
+}
+
+export function frontmatterVersion(text) {
+  const lines = text.replace(/^\uFEFF/, "").replaceAll("\r\n", "\n").split("\n");
+  if (lines[0] !== "---") return null;
+  const end = lines.indexOf("---", 1);
+  if (end === -1) return null;
+
+  let name = null;
+  let version = null;
+  let metadata = false;
+  for (const line of lines.slice(1, end)) {
+    if (/^metadata:\s*$/.test(line)) {
+      metadata = true;
+      continue;
+    }
+    if (!/^\s/.test(line)) metadata = false;
+    const nameMatch = line.match(/^name:\s*(.+)$/);
+    if (nameMatch) name = optionalScalar(nameMatch[1]);
+    const versionMatch = line.match(/^ {2}version:\s*(.+)$/);
+    if (metadata && versionMatch) version = optionalScalar(versionMatch[1]);
+  }
+  return name && version ? version : null;
+}
+
 export function parseFrontmatter(text) {
   const lines = text.replace(/^\uFEFF/, "").replaceAll("\r\n", "\n").split("\n");
   if (lines[0] !== "---") throw new Error("SKILL.md must start with frontmatter");

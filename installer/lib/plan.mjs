@@ -576,7 +576,8 @@ function planRestoreSkill(context) {
     gate(skill, { exit: 2, flag: "--snapshot", question: item.reason ?? "Choose a snapshot", reason: item.reason ?? "snapshot required" });
     return skill;
   }
-  const crossVersion = Boolean(entry?.version && item.snapshot.version && entry.version !== item.snapshot.version);
+  const crossVersion = Boolean(entry?.version && entry.version !== item.snapshot.version);
+  const adoptRestore = item.snapshot.reason === "adopt";
   const options = decisionsFor(decisions, name);
   const setup = removedRecord ? restoreSetup(null, removedRecord) : restoreSetup(sourceSkill, entry);
   const disk = mapByFold(scanSkill.disk.files, caseInsensitive);
@@ -618,14 +619,14 @@ function planRestoreSkill(context) {
     const pinned = !(removedRecord && options.onConflict === "override");
     skill.snapshots.push({ from: SKILL_SNAPSHOT, files: changed, pinned, reason: "restore" });
   }
-  if (removedRecord && entry?.held) {
+  if ((removedRecord || adoptRestore) && entry?.held) {
     const pendingFiles = listPending(context.stateDir, name);
     if (pendingFiles.length) {
       skill.snapshots.push({ from: "pending", files: pendingFiles, pinned: false, reason: "restore held" });
     }
     skill.pending = { delete: true };
   }
-  if (crossVersion) {
+  if (crossVersion || adoptRestore) {
     for (const [key, current] of disk) {
       if (saved.has(key) || !baseline.has(key) || baseline.get(key).hash !== current.hash) continue;
       if (!isUserOwned(current.rel, { setup })) skill.ops.push(deleteOp(current.rel, current.hash, null));
@@ -643,9 +644,13 @@ function planRestoreSkill(context) {
   }
   skill.action = "restore";
   skill.reason = `restore snapshot ${item.snapshot.id}`;
-  skill.record = "keep";
-  skill.baseline = { ...(entry?.files ?? {}) };
-  skill.held = entry?.held ?? null;
+  skill.record = adoptRestore && entry ? "delete" : "keep";
+  skill.baseline = adoptRestore && entry ? {} : { ...(entry?.files ?? {}) };
+  skill.held = adoptRestore && entry ? null : entry?.held ?? null;
+  if (adoptRestore) {
+    const appliedSetup = Object.keys(entry?.setup?.applied ?? {}).sort();
+    if (appliedSetup.length) skill.notices.push(`external setup stays registered: ${appliedSetup.join(", ")}`);
+  }
   if (removedRecord) {
     skill.restoreRecord = restoredEntry(removedRecord);
     skill.record = "set";

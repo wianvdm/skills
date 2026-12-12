@@ -188,7 +188,7 @@ Folders in neither the record nor the source are invisible to the installer.
 1. List snapshots per skill, pinned first -> `? pick` `[ni]` needs `--snapshot <id>`.
 2. Current non-protected files differ from the snapshot -> snapshot them first.
 3. Snapshot from `remove` and the target already holds the skill (a record entry, or files whose bytes differ; hashes ignore CRLF and BOM) -> exit 2 naming `--on-conflict`. `override` restores and keeps the current copy in an unpinned snapshot; `save-mine` keeps it pinned, then restores; `keep-mine` skips the restore, exit 1, no writes. Interactive: `? What should happen to your current files?`.
-4. Restore files byte-identical; never write protected paths. A `remove` snapshot also re-adds the record entry with `held` cleared, so the skill is managed again. Setup steps are not claimed as applied (remove undid them): rerun setup. For other snapshots the baseline is unchanged, so restored files show as user changes on the next scan.
+4. Restore files byte-identical; never write protected paths. A `remove` snapshot also re-adds the record entry with `held` cleared, so the skill is managed again. Setup steps are not claimed as applied (remove undid them): rerun setup. For other snapshots the baseline is unchanged, so restored files show as user changes on the next scan. An adoption snapshot records the copied folder's own `metadata.version` (`null` when absent), and restoring it removes the record entry and leaves external setup registered so the pre-adoption folder returns unmanaged.
 
 ### 6.9 Recovery (journal found in preflight)
 

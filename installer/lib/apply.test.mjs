@@ -522,6 +522,50 @@ test("invalid SKILL.md frontmatter after apply rolls the skill back", async (t) 
   assert.equal(readJournals(sandbox.stateDir).ok.length, 0);
 });
 
+test("adoption snapshots record the version held by the copied folder", async (t) => {
+  const sandbox = sandboxFor(t, "p3-adopt-version-");
+  writeDisk({
+    sandbox,
+    skill: "alpha",
+    rel: "SKILL.md",
+    content: "---\nname: alpha\nmetadata:\n  version: \"v0.8.0\"\n---\nold\n",
+  });
+  const skill = planSkill("alpha", {
+    action: "adopt",
+    version: {from: null, to: "v1.1.0", label: "new"},
+    snapshots: [{from: "skill", files: ["SKILL.md"], pinned: true, reason: "adopt"}],
+  });
+  const {plan, record} = makePlan(sandbox, [skill]);
+
+  const result = await run({sandbox, plan, record});
+
+  assert.equal(result.exit, 0);
+  assert.equal(listSnapshots(sandbox.stateDir, "alpha")[0].version, "v0.8.0");
+});
+
+test("adoption snapshots tolerate malformed SKILL.md frontmatter", async (t) => {
+  const sandbox = sandboxFor(t, "p3-adopt-invalid-frontmatter-");
+  writeDisk({
+    sandbox,
+    skill: "alpha",
+    rel: "SKILL.md",
+    content: "---\nname: alpha\nmetadata:\n",
+  });
+  const skill = planSkill("alpha", {
+    action: "adopt",
+    record: "keep",
+    version: {from: null, to: "v1.1.0", label: "new"},
+    snapshots: [{from: "skill", files: ["SKILL.md"], pinned: true, reason: "adopt"}],
+  });
+  const {plan, record} = makePlan(sandbox, [skill]);
+
+  const result = await run({sandbox, plan, record});
+
+  assert.equal(result.exit, 0);
+  assert.equal(result.results[0].status, "applied");
+  assert.equal(listSnapshots(sandbox.stateDir, "alpha")[0].version, null);
+});
+
 test("executes skill and pending snapshots, pending replacement, and pending deletion", async (t) => {
   const sandbox = sandboxFor(t, "p3-pending-");
   makeSourceRepo(sandbox.repo, {alpha: {version: "v1.1.0", files: {"value.txt": "upstream"}}});

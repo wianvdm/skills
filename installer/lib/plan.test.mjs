@@ -585,6 +585,86 @@ test("restore cross-version needs the flag and removes only unchanged managed la
   assert.equal(restored.snapshots[0].reason, "restore");
 });
 
+function adoptRestoreFixture(t, {
+  snapshotVersion = "v1.0.0", entryOverrides = {}, saved = "saved",
+  disk = { "file.txt": saved }, baseline = { "file.txt": hash(saved) },
+} = {}) {
+  const current = fixture(t, { disk, baseline, upstream: { "file.txt": "current" } });
+  Object.assign(current.entry, entryOverrides);
+  write(current.box.root, "snapshot-source/file.txt", saved);
+  const snapshot = createSnapshot({
+    stateDir: current.box.stateDir, skill: "alpha", fromDir: path.join(current.box.root, "snapshot-source"),
+    files: ["file.txt"], pinned: true, version: snapshotVersion, reason: "adopt", now: NOW,
+  });
+  const args = {
+    scan: [current.scanSkill], source: current.source, record: current.record, selection: ["alpha"],
+    decisions: {}, target: current.box.target, stateDir: current.box.stateDir, caseInsensitive: true,
+    now: NOW, snapshotId: snapshot.id,
+  };
+  return { ...current, args };
+}
+
+test("restore of a null-version adopt snapshot over a versioned record needs the cross-version flag", (t) => {
+  const { args } = adoptRestoreFixture(t, { snapshotVersion: null });
+  const gated = onlySkill(buildRestorePlan(args));
+  assert.equal(gated.exit, 2);
+  assert.equal(gated.needs.flag, "--allow-cross-version");
+  const allowed = onlySkill(buildRestorePlan({ ...args, decisions: { allowCrossVersion: true } }));
+  assert.equal(allowed.record, "delete");
+});
+
+test("restore of an adopt snapshot removes its record and leaves external setup registered", (t) => {
+  const setup = { applied: { register: { status: "done" } }, declined: {} };
+  const { args } = adoptRestoreFixture(t, { entryOverrides: { setup } });
+  const restored = onlySkill(buildRestorePlan(args));
+  assert.equal(restored.record, "delete");
+  assert.deepEqual(restored.baseline, {});
+  assert.ok(restored.notices.includes("external setup stays registered: register"));
+  assert.equal(restored.exit, 1);
+});
+
+test("same-version adopt restore cleans unchanged managed files without the cross-version flag", (t) => {
+  const { args } = adoptRestoreFixture(t, {
+    disk: { "file.txt": "saved", "new.txt": "new" },
+    baseline: { "file.txt": hash("saved"), "new.txt": hash("new") },
+  });
+  const restored = onlySkill(buildRestorePlan(args));
+  assert.equal(restored.exit, 1);
+  assert.equal(restored.needs, null);
+  assert.deepEqual(restored.ops.map(({ op, path: rel }) => ({ op, path: rel })), [
+    { op: "delete", path: "new.txt" },
+  ]);
+});
+
+test("adopt restore snapshots and deletes pending files for a held entry", (t) => {
+  const held = { upstream: "u", since: NOW.toISOString(), conflicts: ["file.txt"] };
+  const { box, args } = adoptRestoreFixture(t, { entryOverrides: { held } });
+  write(box.stateDir, "pending/alpha/file.txt", "pending");
+  const restored = onlySkill(buildRestorePlan(args));
+  assert.deepEqual(restored.pending, { delete: true });
+  assert.deepEqual(
+    restored.snapshots.filter((snapshot) => snapshot.from === "pending").map(({ files, pinned }) => ({ files, pinned })),
+    [{ files: ["file.txt"], pinned: false }],
+  );
+  assert.equal(restored.held, null);
+});
+
+test("repeat adopt restore is a no-op after its record entry is gone", (t) => {
+  const { args, scanSkill } = adoptRestoreFixture(t);
+  const repeated = onlySkill(buildRestorePlan({
+    ...args,
+    record: { bytesHash: "after", skills: {} },
+    scan: [{ ...scanSkill, state: "unmanaged", entry: undefined }],
+  }));
+  assert.equal(repeated.action, "none");
+  assert.equal(repeated.reason, "snapshot already restored");
+  assert.equal(repeated.record, "keep");
+  assert.equal(repeated.exit, 0);
+  assert.deepEqual(repeated.ops, []);
+  assert.deepEqual(repeated.snapshots, []);
+  assert.equal(repeated.pending, null);
+});
+
 test("restore to unmanaged skill writes snapshot files without adding a record", (t) => {
   const box = sandbox(t);
   write(box.root, "snapshot-source/file.txt", "saved");

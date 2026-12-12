@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { createSnapshot } from "./lib/snapshot.mjs";
+import { listFiles } from "./lib/fsops.mjs";
 import {
   makeCliFixture as fixture, read, readInstalledRecord as record, replaceSource, write,
 } from "./test-support.mjs";
@@ -29,6 +30,13 @@ function fileBytes(box, relativePaths) {
   return Object.fromEntries(relativePaths.map((rel) => [
     rel,
     fs.readFileSync(path.join(box.target, ...rel.split("/"))),
+  ]));
+}
+
+function directoryBytes(directory) {
+  return Object.fromEntries(listFiles(directory).files.sort().map((rel) => [
+    rel,
+    fs.readFileSync(path.join(directory, ...rel.split("/"))),
   ]));
 }
 
@@ -219,6 +227,70 @@ test("restore needs --allow-cross-version and preserves protected and keep paths
   assert.equal(record(box).skills.alpha.version, "v2.0.0");
   const status = await run(["status", "--json"]);
   assert.equal(status.json().skills.find((skill) => skill.name === "alpha").edited, true);
+});
+
+test("adopt snapshot restores an unversioned unmanaged copy exactly and removes only its record", async (t) => {
+  const setup = {
+    ...CURRENT_SETUP,
+    protected: ["presets/**", "orchestrate/pools.md", "references/models.md"],
+    keep: ["keep.txt"],
+  };
+  const { box, run } = await fixture(t, {
+    loop: {
+      version: "v1.1.0",
+      files: { "assets/preset.example.md": "preset\n", "evals/triggers.md": "triggers\n" },
+      setup,
+    },
+  });
+  write(box.target, "loop/SKILL.md", "---\nname: loop\ndescription: Pre-port copy.\n---\n\n# Old loop\n");
+  write(box.target, "loop/presets/default.md", "old preset\n");
+  write(box.target, "loop/legacy/old.md", "old only\n");
+  write(box.target, "loop/orchestrate/pools.md", "protected pools\n");
+  write(box.target, "loop/references/models.md", "protected models\n");
+  write(box.target, "loop/keep.txt", "kept\n");
+  const before = directoryBytes(path.join(box.target, "loop"));
+  const externalSetup = JSON.stringify({
+    mcpServers: {
+      alpha: {
+        command: process.execPath,
+        args: [path.join(box.target, "loop", "scripts", "server.mjs")],
+      },
+    },
+  });
+  write(box.configDir, ".claude.json", externalSetup);
+
+  const adopted = await run(["install", "--all", "--adopt", "snapshot", "--apply", "--json"]);
+  assert.equal(adopted.exit, 0, adopted.stderr);
+  assert.ok(record(box).skills.loop.setup.applied.register);
+  const snapshotDirectory = path.join(box.stateDir, "snapshots", "loop");
+  const snapshotId = fs.readdirSync(snapshotDirectory)[0];
+  const metadata = JSON.parse(read(snapshotDirectory, `${snapshotId}/meta.json`));
+  assert.equal(metadata.reason, "adopt");
+  assert.equal(metadata.version, null);
+  assert.equal(fs.existsSync(path.join(box.target, "loop", "assets", "preset.example.md")), true);
+  assert.equal(fs.existsSync(path.join(box.target, "loop", "evals", "triggers.md")), true);
+
+  const restoreArgs = ["restore", "--skill", "loop", "--snapshot", snapshotId];
+  const blocked = await run([...restoreArgs, "--apply", "--json"]);
+  assert.equal(blocked.exit, 2, blocked.stderr);
+  assert.equal(blocked.json().plan.skills[0].needs.flag, "--allow-cross-version");
+  assert.deepEqual(record(box).skills.loop.version, "v1.1.0");
+
+  const preview = await run([...restoreArgs, "--allow-cross-version"]);
+  assert.equal(preview.exit, 1, preview.stderr);
+  assert.match(preview.stdout, /notice: external setup stays registered: register/);
+  const restored = await run([...restoreArgs, "--allow-cross-version", "--apply", "--json"]);
+  assert.equal(restored.exit, 0, restored.stderr);
+  assert.ok(restored.json().plan.skills[0].notices.includes("external setup stays registered: register"));
+  assert.deepEqual(directoryBytes(path.join(box.target, "loop")), before);
+  assert.equal(record(box).skills.loop, undefined);
+  assert.equal(read(box.configDir, ".claude.json"), externalSetup);
+  const repeated = await run([...restoreArgs, "--allow-cross-version", "--apply", "--json"]);
+  assert.equal(repeated.exit, 0, repeated.stderr);
+  assert.equal(repeated.json().plan.skills[0].action, "none");
+  assert.deepEqual(directoryBytes(path.join(box.target, "loop")), before);
+  const status = await run(["status", "--json"]);
+  assert.equal(status.json().skills.find((skill) => skill.name === "loop").state, "unmanaged");
 });
 
 test("restore --prune removes old unpinned snapshots and only includes pinned on request", async (t) => {

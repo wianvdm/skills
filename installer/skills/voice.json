@@ -1,0 +1,11 @@
+{
+  "schema": 2,
+  "protected": ["presets/**"],
+  "keep": ["assets/support-email.md"],
+  "requires": [],
+  "companions": [],
+  "replaces": [],
+  "externalState": [],
+  "busy": [],
+  "steps": []
+}

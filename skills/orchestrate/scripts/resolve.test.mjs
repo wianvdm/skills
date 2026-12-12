@@ -634,7 +634,6 @@ test("settings: an empty fixture registry resolves to every built-in default", (
       costs: [],
       settings: DEFAULT_SETTINGS,
       explicitSettings: {},
-      warnings: [],
     });
   });
 });
@@ -712,21 +711,17 @@ test("R38 COSTS: rejected inside preset files", () => {
   ));
 });
 
-// ---- Revision 41: retired settings, tiers and Ahead ----
+// ---- Revision 41: tiers and Ahead ----
 
-test("R41 retired settings load with one warning each and do not participate in validation", () => {
+test("R41 unknown registry settings are validation errors", () => {
   const dir = makeFixtures({
     registry: VALID_REGISTRY + settingsText({ reserve_percent: "not-a-number", pace_reserve_gap: 100 }),
   });
-  withPresetsDir(dir, () => {
-    const registry = loadRegistry();
-    assert.equal(registry.settings.reserve_percent, undefined);
-    assert.equal(registry.settings.pace_reserve_gap, undefined);
-    assert.deepEqual(registry.warnings, [
-      'pools.md: SETTINGS row "reserve_percent": retired; ignored',
-      'pools.md: SETTINGS row "pace_reserve_gap": retired; ignored',
-    ]);
-  });
+  withPresetsDir(dir, () => assert.throws(() => loadRegistry(), (error) => {
+    assert.match(error.message, /pools\.md: SETTINGS row "reserve_percent": unknown setting/);
+    assert.match(error.message, /pools\.md: SETTINGS row "pace_reserve_gap": unknown setting/);
+    return true;
+  }));
 });
 
 test("R41 preset MODELS Tier and POOLS Ahead parse by column name; missing values inherit", () => {

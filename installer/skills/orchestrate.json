@@ -1,0 +1,51 @@
+{
+  "schema": 2,
+  "protected": ["presets/**", "pools.md", "references/models.md"],
+  "keep": [],
+  "requires": [{ "kind": "node", "min": "22.0.0" }],
+  "companions": [],
+  "replaces": [],
+  "externalState": [
+    { "id": "state", "env": "ORCHESTRATE_STATE_DIR", "default": "~/.orchestrate-state", "note": "Session and pool state, usage history" }
+  ],
+  "busy": [
+    {
+      "id": "live-sessions",
+      "kind": "json-glob",
+      "root": "state",
+      "glob": "heartbeats/*/*.json",
+      "match": { "field": "ended", "equals": [false] },
+      "fresh": { "field": "at", "ms": 120000 },
+      "message": "An orchestrate server has a live session; updating its scripts stalls the run until /mcp reconnect"
+    }
+  ],
+  "steps": [
+    {
+      "id": "mcp-server",
+      "type": "external",
+      "description": "Register the orchestrate MCP server in Claude Code user scope",
+      "probe": {
+        "kind": "json-key",
+        "file": "{claudeJson}",
+        "keyPath": ["mcpServers", "orchestrate"],
+        "expect": {
+          "command": "{node}",
+          "args": ["{skillDir}/scripts/mcp.mjs", "--harness", "claude-code"]
+        },
+        "forwardEnv": {
+          "names": [
+            "ORCHESTRATE_STATE_DIR",
+            "ORCHESTRATE_HISTORY_DIR",
+            "ORCHESTRATE_PRESETS_DIR",
+            "ORCHESTRATE_REGISTRY",
+            "ORCHESTRATE_T3_CACHE_DIR",
+            "ORCHESTRATE_WAIT_MS",
+            "ORCHESTRATE_HEARTBEAT_MS"
+          ]
+        }
+      },
+      "command": ["claude", "mcp", "add", "--scope", "user", "orchestrate", "{forwardEnv:-e}", "--", "{node}", "{skillDir}/scripts/mcp.mjs", "--harness", "claude-code"],
+      "undo": ["claude", "mcp", "remove", "orchestrate", "-s", "user"]
+    }
+  ]
+}

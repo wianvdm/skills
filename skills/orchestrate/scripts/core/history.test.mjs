@@ -55,19 +55,49 @@ test("history: lines that parse to non-objects are skipped and counted", () => {
   assert.equal(result.skipped, 3);
 });
 
-test("history: default dir sits beside the resolved state dir", () => {
+test("state: default dir uses the machine-wide state directory", () => {
+  const env = tempStateDir("state-default-");
+  delete process.env.ORCHESTRATE_STATE_DIR;
+  try {
+    assert.equal(createContext({ now: NOW }).stateDir, join(homedir(), ".orchestrate-state"));
+  } finally {
+    process.env.ORCHESTRATE_STATE_DIR = env.stateDir;
+  }
+});
+
+test("history: default dir sits inside the resolved state dir", () => {
   const env = tempStateDir("history-default-");
   delete process.env.ORCHESTRATE_HISTORY_DIR;
   try {
     const overridden = join(env.root, "custom-state");
     process.env.ORCHESTRATE_STATE_DIR = overridden;
-    assert.equal(createContext({ now: NOW }).historyDir, join(env.root, "history"));
+    assert.equal(createContext({ now: NOW }).historyDir, join(overridden, "history"));
     delete process.env.ORCHESTRATE_STATE_DIR;
     assert.equal(createContext({ now: NOW }).historyDir, join(homedir(), ".orchestrate-state", "history"));
   } finally {
     process.env.ORCHESTRATE_STATE_DIR = env.stateDir;
     process.env.ORCHESTRATE_HISTORY_DIR = env.historyDir;
   }
+});
+
+test("history: state cleanup never walks history inside the state dir", () => {
+  const root = mkdtempSync(join(tmpdir(), "history-state-cleanup-"));
+  const stateDir = join(root, "state");
+  const historyDir = join(stateDir, "history");
+  const stateTmp = join(stateDir, "sessions", "old.123.tmp");
+  const historyTmp = join(historyDir, "old.123.tmp");
+  const historyFile = join(historyDir, "samples-2026-11.jsonl");
+  mkdirSync(join(stateDir, "sessions"), { recursive: true });
+  mkdirSync(historyDir, { recursive: true });
+  writeFileSync(stateTmp, "old\n", "utf8");
+  writeFileSync(historyTmp, "keep\n", "utf8");
+  writeFileSync(historyFile, "keep\n", "utf8");
+  const context = createContext({ now: NOW, stateDir, historyDir });
+  context.statFile = () => ({ mtimeMs: 0 });
+  cleanupState(context);
+  assert.equal(existsSync(stateTmp), false);
+  assert.equal(readFileSync(historyTmp, "utf8"), "keep\n");
+  assert.equal(readFileSync(historyFile, "utf8"), "keep\n");
 });
 
 test("history: ORCHESTRATE_HISTORY_DIR beats the state-dir default", () => {

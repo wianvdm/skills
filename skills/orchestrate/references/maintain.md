@@ -94,7 +94,7 @@ Preset-scoped keys (registry default; a preset file may carry its own `SETTINGS`
 | `trivial_ledger` | `keep` | `keep` or `skip`; whether a trivial writer gets a ledger entry (read-only dispatches stay unledgered either way) |
 | `pace_ahead` | `ask` | `ask`, `fallback`, `wait` or `force`; action when pace turns a pool off |
 
-- Validation: unknown or duplicate keys, unsafe integers, out-of-range TTLs, other bad values and broken cross-rules are errors naming the file, row and rule, from `resolve.mjs` and every command that loads the registry or preset. Retired `reserve_percent` and `pace_reserve_gap` rows load with one warning per key; their values are ignored and excluded from validation and settings results.
+- Validation: unknown or duplicate keys, unsafe integers, out-of-range TTLs, other bad values and broken cross-rules are errors naming the file, row and rule, from `resolve.mjs` and every command that loads the registry or preset.
 - `wait_budget_s` precedence: `ORCHESTRATE_WAIT_MS` (tests) over this setting over the harness adapter `waitBudgetMs`; always capped at `toolTimeoutMs - 5000`.
 - `session start`, `session set --preset` and MCP `session` op `attach` return `settings` (the session preset's values, every key). `status` returns `settings` with only values that differ from the defaults, machine-wide and per listed session's preset; text prints one `settings: key=value ...` line.
 - Tune from evidence: the Phase 4 history report (waits, TTL use, trivial-task outcomes) is where tuning data comes from. Change one key, compare, keep or revert. The sampler reads `stale_minutes` for estimate learning and ignores other settings.
@@ -160,7 +160,7 @@ Version = sha256 over sorted relative paths and contents of `scripts/**/*.mjs`, 
 
 ## Budget state
 
-`$ORCHESTRATE_STATE_DIR`, else `~/.orchestrate-state/v2`. Every file is JSON with `"schema": 1`, written to `<file>.<pid>.tmp` then renamed (`renameWithRetry`). A higher `schema` is an error naming the file; missing or malformed files are ignored with a warning naming the file. File names are `encodeURIComponent(key.toLowerCase())` + `.json`. Entries whose `expires_at`/`until` is at or before now are ignored on read, not deleted.
+`$ORCHESTRATE_STATE_DIR`, else `~/.orchestrate-state`. Every file is JSON with `"schema": 1`, written to `<file>.<pid>.tmp` then renamed (`renameWithRetry`). A higher `schema` is an error naming the file; missing or malformed files are ignored with a warning naming the file. File names are `encodeURIComponent(key.toLowerCase())` + `.json`. Entries whose `expires_at`/`until` is at or before now are ignored on read, not deleted.
 
 - `overrides/<pool or pool:model>.json`: `{schema, target, level, set_at, expires_at, duration: "for"|"reset"|"cleared"|"until", reason}`
 - `trips/<pool or pool:model>.json`: `{schema, level:"off", at, until, kind:"quota"|"rate_limit", strikes, reason}`
@@ -174,11 +174,11 @@ Session writes: every read-modify-write creates `sessions/<id>.lock` with `wx`, 
 
 ### Session-start cleanup
 
-Before creating a session, `session start` deletes expired overrides, quota trips and approvals; expired rate_limit trips only after both `until` and `at` + 2 h have passed; expired lease files and `.reclaim` tombstones; `*.tmp` files older than 1 h; and session files whose `updated_at` is more than `SESSION_IDLE_DAYS` (3) days old when they hold no live lease. Expired slots use the same reclaim marker and take-aside path as claims, so a reclaimed slot's new live lease survives. Lease and `.reclaim` deletes ignore ENOENT and busy codes; other deletes ignore ENOENT only. Every other failure warns, naming the exact file.
+Before creating a session, `session start` deletes expired overrides, quota trips and approvals; expired rate_limit trips only after both `until` and `at` + 2 h have passed; expired lease files and `.reclaim` tombstones; state-folder `*.tmp` files older than 1 h; and session files whose `updated_at` is more than `SESSION_IDLE_DAYS` (3) days old when they hold no live lease. Expired slots use the same reclaim marker and take-aside path as claims, so a reclaimed slot's new live lease survives. Lease and `.reclaim` deletes ignore ENOENT and busy codes; other deletes ignore ENOENT only. Every other failure warns, naming the exact file.
 
 ## Usage history
 
-History lives in `$ORCHESTRATE_HISTORY_DIR`, else in `history` beside the state dir (`~/.orchestrate-state/history` next to the default `v2`, so a run with only `ORCHESTRATE_STATE_DIR` set never touches the real history dir), outside state cleanup. Monthly UTC JSON Lines files `leases-YYYY-MM.jsonl`, `samples-YYYY-MM.jsonl` and `runs-YYYY-MM.jsonl` contain one object per line with `v: 1` and ISO `at`. Appends are best-effort: failures warn without changing a budget command's outcome or exit code. Reads skip blank, torn, and interleaved invalid lines. Session start and each sampler run delete only these three stream types when their month is more than `HISTORY_RETENTION_MONTHS` (3) whole months before the current UTC month.
+History lives in `$ORCHESTRATE_HISTORY_DIR`, else in `<state dir>/history` (`~/.orchestrate-state/history` by default). State cleanup never walks history. Monthly UTC JSON Lines files `leases-YYYY-MM.jsonl`, `samples-YYYY-MM.jsonl` and `runs-YYYY-MM.jsonl` contain one object per line with `v: 1` and ISO `at`. Appends are best-effort: failures warn without changing a budget command's outcome or exit code. Reads skip blank, torn, and interleaved invalid lines. Session start and each sampler run delete only these three stream types when their month is more than `HISTORY_RETENTION_MONTHS` (3) whole months before the current UTC month.
 
 Lease records:
 
@@ -239,7 +239,7 @@ Adapter reading: `{ checked_at, windows: [{ id, used_percent, resets_at?, window
 - Stale: `now - checked_at > stale_minutes` (default 15) or an invalid `checked_at` → source `stale`, still applied, since usage only rises inside a window.
 - Thresholds are the machine-wide settings (see Settings); the numbers above are their defaults. `ADAPTER_TIMEOUT_MS 3000` is fixed.
 
-Pace labels: `below_floor` (clocked `projected < pace_floor_percent`), `ahead` (pace-ahead), else `on_pace`. `far_ahead` and `no_clock` are retired labels.
+Pace labels: `below_floor` (clocked `projected < pace_floor_percent`), `ahead` (pace-ahead), else `on_pace`.
 
 ## Pace-ahead actions
 

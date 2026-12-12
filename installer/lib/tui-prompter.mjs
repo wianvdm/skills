@@ -364,6 +364,20 @@ export function setupOptions(kind) {
   ];
 }
 
+export function createSetupScreen(payload, stdout, env) {
+  return {
+    kind: "select",
+    title: "Setup",
+    prompt: setupQuestion(payload),
+    lines: payloadLines(payload, stdout, env),
+    options: setupOptions(payload.kind).map(selectOption),
+    showAllDetails: true,
+    scrollPayload: true,
+    footer: `up/down move · enter choose · pgup/pgdn scroll${HELP_HINT} · q quit`,
+    back: false,
+  };
+}
+
 export function createTuiPrompter({ stdin, stdout, env, signal, onInterrupt }) {
   const terminal = createTerminal({ stdin, stdout, env, signal, onInterrupt });
   let context = { target: "unknown", source: "unknown", sourceDirty: false, sandboxId: null, command: null };
@@ -549,22 +563,9 @@ export function createTuiPrompter({ stdin, stdout, env, signal, onInterrupt }) {
   }
 
   async function ask(payload) {
-    const lines = payloadLines(payload, stdout, env);
-    const question = setupQuestion(payload);
-    const options = setupOptions(payload.kind);
     const stepName = `Setup · ${payload.setupIndex ?? 1} of ${payload.setupCount ?? 1} · ${payload.skill}/${payload.step.id}`;
     const header = activityHeader(stepName);
-    const screen = {
-      kind: "select",
-      title: "Setup",
-      prompt: question,
-      lines,
-      options: options.map(selectOption),
-      showAllDetails: true,
-      scrollPayload: true,
-      footer: `up/down move · enter choose · pgup/pgdn scroll${HELP_HINT} · q quit`,
-      back: false,
-    };
+    const screen = createSetupScreen(payload, stdout, env);
     const payloadMaxStart = (deferredLines) => payloadScrollMetrics({
       screen,
       header,

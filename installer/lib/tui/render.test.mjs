@@ -1,7 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 
-import { joinContinuation, wrapCommand } from "../shell-command.mjs";
+import { joinContinuation, renderCommand, wrapCommand } from "../shell-command.mjs";
+import { createSetupScreen } from "../tui-prompter.mjs";
 import { createPalette } from "./color.mjs";
 import { KEY } from "./keys.mjs";
 import { initialState, reduce } from "./reducer.mjs";
@@ -459,14 +461,92 @@ function setupScreen() {
   };
 }
 
-function scrollFrames(screen, overrides) {
+function scrollFrames(screen, overrides, render = frame) {
   const { maxStart } = payloadScrollMetrics({ screen, header, ...overrides });
   const frames = [];
   let state = initialState({ ...screen, payloadMaxStart: () => maxStart });
   for (let index = 0; index <= maxStart + 1; index += 1) {
-    frames.push(frame(screen, state, overrides));
+    frames.push(render(screen, state, overrides));
     state = reduce(state, KEY.PAGE_DOWN);
   }
+  return frames;
+}
+
+const SCREEN26_ROOT = String.raw`C:\Users\Wian\AppData\Local\Temp\rt-root-iCWaNu`;
+const SCREEN26_CONFIG_DIR = `${SCREEN26_ROOT}\\claude-config`;
+const SCREEN26_STATE_DIR = `${SCREEN26_ROOT}\\orchestrate-state`;
+const SCREEN26_HEADER = {
+  command: "Install",
+  step: null,
+  stepName: "Setup · 1 of 1 · orchestrate/mcp-server",
+  target: `${SCREEN26_CONFIG_DIR}\\skills`,
+  source: "89eb751",
+};
+
+function screen26Payload() {
+  const setup = JSON.parse(readFileSync(new URL("../../skills/orchestrate.json", import.meta.url), "utf8"));
+  const step = setup.steps.find((candidate) => candidate.id === "mcp-server");
+  const values = {
+    node: String.raw`C:\Program Files\nodejs\node.exe`,
+    skillDir: `${SCREEN26_CONFIG_DIR}\\skills\\orchestrate`,
+  };
+  const expand = (token) => token.replace(/\{([^{}]+)\}/g, (match, name) => values[name] ?? match);
+  const tokens = step.command.flatMap((token) => token === "{forwardEnv:-e}"
+    ? ["-e", `ORCHESTRATE_STATE_DIR=${SCREEN26_STATE_DIR}`]
+    : [token]);
+  const command = (parts) => ({
+    shell: "powershell",
+    text: renderCommand(parts.map(expand), { shell: "powershell", configDir: SCREEN26_CONFIG_DIR }),
+  });
+  return {
+    kind: "external",
+    skill: "orchestrate",
+    step,
+    setupIndex: 1,
+    setupCount: 1,
+    state: "absent",
+    detail: "external registration is absent",
+    commands: [command(tokens)],
+    undo: [command(step.undo)],
+    env: { ORCHESTRATE_STATE_DIR: SCREEN26_STATE_DIR },
+  };
+}
+
+function screen26Screen(columns) {
+  return createSetupScreen(screen26Payload(), { columns }, {
+    CLAUDE_CONFIG_DIR: SCREEN26_CONFIG_DIR,
+    ORCHESTRATE_STATE_DIR: SCREEN26_STATE_DIR,
+  });
+}
+
+function setupCommandBlocks(screen) {
+  const blocks = [];
+  for (let index = 0; index < screen.lines.length; index += 1) {
+    const label = screen.lines[index];
+    if (label !== "  Run:" && label !== "  Undo:") continue;
+    const block = [label];
+    while (screen.lines[index + 1]?.command) {
+      index += 1;
+      block.push(screen.lines[index].text);
+    }
+    blocks.push(block);
+  }
+  return blocks;
+}
+
+function assertPagingConstraints(screen, overrides) {
+  const frames = scrollFrames(screen, overrides, pinnedFrame).slice(0, -1);
+  for (const block of setupCommandBlocks(screen)) {
+    assert.ok(frames.some((lines) => block.every((line) => lines.includes(line))), `Block is never whole:\n${block.join("\n")}`);
+  }
+  for (const [index, lines] of frames.slice(0, -1).entries()) {
+    const used = lines.reduce((count, line) => count + Math.ceil(visibleWidth(line) / overrides.columns), 0);
+    const blanks = overrides.rows - used;
+    assert.ok(blanks <= 2, `Page ${index + 1} has ${blanks} blank rows:\n${lines.join("\n")}`);
+  }
+  const lastLine = screen.lines.at(-1);
+  const lastText = lastLine.text ?? lastLine;
+  assert.ok(frames.at(-1).some((line) => line.trim() && lastText.trim().endsWith(line.trim())), `Paging did not reach the last payload line:\n${frames.map((lines) => lines.join("\n")).join("\n---\n")}`);
   return frames;
 }
 
@@ -516,15 +596,20 @@ test("P7 scrolling keeps the Undo block whole in one viewport and reaches the la
   for (const lines of frames) assert.ok(lines.length <= 18, lines.join("\n"));
 });
 
-test("P7 no viewport starts or ends inside the Run or Undo block", () => {
-  const frames = scrollFrames(setupScreen(), { columns: 60, rows: 18 });
-  for (const lines of frames) {
-    const payload = lines.filter((line) => /command part|^  (Run|Undo):$/.test(line));
-    for (const label of ["Run", "Undo"]) {
-      const present = payload.filter((line) => line === `  ${label}:` || line.startsWith(`${label.toLowerCase()} command part`));
-      if (present.length === 0) continue;
-      assert.equal(present.length, label === "Run" ? 5 : 7, lines.join("\n"));
-    }
+test("P7 every Run and Undo block is whole on some page and non-last pages have at most 2 blank rows", () => {
+  assertPagingConstraints(setupScreen(), { columns: 60, rows: 18 });
+});
+
+test("P7 screen-26 payload overlaps a cut Run block with an overflow hint at 60x24 and 80x24", () => {
+  for (const columns of [60, 80]) {
+    const screen = screen26Screen(columns);
+    const overrides = { header: SCREEN26_HEADER, columns, rows: 24 };
+    const frames = assertPagingConstraints(screen, overrides);
+    if (columns !== 60) continue;
+    const run = setupCommandBlocks(screen)[0];
+    assert.ok(run.slice(1).some((line) => frames[0].includes(line)), frames[0].join("\n"));
+    assert.ok(!run.every((line) => frames[0].includes(line)), frames[0].join("\n"));
+    assert.ok(frames[0].some((line) => /^\.\.\. \d+ more$/.test(line)), frames[0].join("\n"));
   }
 });
 

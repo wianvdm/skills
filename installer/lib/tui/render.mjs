@@ -12,6 +12,7 @@ const CHECKBOX_PREFIX_WIDTH = 6;
 const SELECT_PREFIX_WIDTH = 2;
 const FOOTER_SEPARATOR = " · ";
 const FOOTER_KEEP_VERBS = new Set(["esc", "?", "q"]);
+const MAX_NON_LAST_PAGE_BLANK_ROWS = 2;
 export const HELP_HINT = " · ? help";
 const CHECKBOX_MARKS = [{ start: 2, end: 5, tone: "ok" }];
 
@@ -452,14 +453,19 @@ function endWithinRows(lines, start, room, columns) {
   return end;
 }
 
-function pageEnd(blocks, start, roomAt, lines, columns) {
+function pageBreak(blocks, start, roomAt, lines, columns) {
   const limit = endWithinRows(lines, start, roomAt(start) - 1, columns);
-  if (limit === start) return start + 1;
+  if (limit === start) return { end: start + 1, nextStart: start + 1 };
   const split = blocks.find((block) => block.start > start && block.start < limit && block.end > limit);
-  if (!split) return limit;
+  if (!split) return { end: limit, nextStart: limit };
   const bottomMarkerRows = split.end === lines.length ? 0 : 1;
   const blockRows = terminalRows(lines, columns, split.start, split.end);
-  return blockRows <= roomAt(split.start) - bottomMarkerRows ? split.start : limit;
+  const fits = blockRows <= roomAt(split.start) - bottomMarkerRows;
+  const blankRows = roomAt(start) - 1 - terminalRows(lines, columns, start, split.start);
+  return {
+    end: fits && blankRows <= MAX_NON_LAST_PAGE_BLANK_ROWS ? split.start : limit,
+    nextStart: fits ? split.start : limit,
+  };
 }
 
 function payloadPages(lines, available, columns) {
@@ -470,9 +476,9 @@ function payloadPages(lines, available, columns) {
   const pages = [];
   let start = 0;
   while (terminalRows(lines, columns, start) > roomAt(start)) {
-    const end = pageEnd(blocks, start, roomAt, lines, columns);
+    const { end, nextStart } = pageBreak(blocks, start, roomAt, lines, columns);
     pages.push({ start, end });
-    start = end;
+    start = nextStart;
   }
   pages.push({ start, end: lines.length });
   return pages;

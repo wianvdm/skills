@@ -400,9 +400,11 @@ function commandBlocks(lines) {
   return blocks;
 }
 
-function pageEnd(blocks, start, limit) {
+function pageEnd(blocks, start, roomAt) {
+  const limit = start + roomAt(start) - 1;
   const split = blocks.find((block) => block.start > start && block.start < limit && block.end > limit);
-  return split ? split.start : limit;
+  if (!split) return limit;
+  return split.end - split.start <= roomAt(split.start) ? split.start : limit;
 }
 
 function payloadPages(lines, available) {
@@ -413,7 +415,7 @@ function payloadPages(lines, available) {
   const pages = [];
   let start = 0;
   while (lines.length - start > roomAt(start)) {
-    const end = pageEnd(blocks, start, start + roomAt(start) - 1);
+    const end = pageEnd(blocks, start, roomAt);
     pages.push({ start, end });
     start = end;
   }

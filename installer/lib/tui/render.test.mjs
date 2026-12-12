@@ -452,6 +452,22 @@ function scrollFrames(screen, overrides) {
   return frames;
 }
 
+test("P7 an oversized Run block fills page one and paging reaches the last line", () => {
+  const base = setupScreen();
+  const screen = {
+    ...base,
+    lines: [
+      ...base.lines.slice(0, 2),
+      "  Run:",
+      ...Array.from({ length: 30 }, (_, index) => ({ text: `run command part ${index + 1}`, command: true })),
+      ...base.lines.slice(base.lines.findIndex((line) => line === "  Undo:")),
+    ],
+  };
+  const frames = scrollFrames(screen, { columns: 60, rows: 24 });
+  assert.ok(frames[0].includes("run command part 1"), frames[0].join("\n"));
+  assert.ok(frames.at(-1).includes("powershell line 12"), frames.at(-1).join("\n"));
+});
+
 test("P7 scrolling keeps the Undo block whole in one viewport and reaches the last line", () => {
   const screen = setupScreen();
   const frames = scrollFrames(screen, { columns: 60, rows: 18 });

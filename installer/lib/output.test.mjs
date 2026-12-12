@@ -6,6 +6,8 @@ import {
 } from "./output.mjs";
 import { setupOptions } from "./tui-prompter.mjs";
 import { joinContinuation, renderCommand, tokenize } from "./shell-command.mjs";
+import { createPalette } from "./tui/color.mjs";
+import { renderOutput } from "./tui/render.mjs";
 
 const COMMAND = "claude mcp add --scope user orchestrate -- node 'a path/mcp.mjs' --harness claude-code";
 const TEST_WIDTHS = [60, 80, 120];
@@ -38,6 +40,26 @@ for (const columns of TEST_WIDTHS) {
     assert.match(joinContinuation(wrapped, "posix"), /mcp\.mjs' --harness/);
   });
 }
+
+test("RV1 R3 printed result output soft-wraps an overlong PowerShell path", () => {
+  const longPath = String.raw`C:\Users\Wian\AppData\Local\Temp\installer-e2e-long\orchestrate-state`;
+  const command = `claude mcp add --scope user orchestrate -- node '${longPath}' --harness claude-code`;
+  const result = structuredClone(RESULT);
+  result.setup.alpha.external[0].commands = [{ shell: "powershell", text: command }];
+  const columns = 40;
+  const lines = renderResult(result, { columns, platform: "win32" }).trimEnd().split("\n");
+  const printed = renderOutput({
+    header: null,
+    lines: lines.map((text) => ({ text, wrap: true })),
+    columns,
+    rows: 24,
+    palette: createPalette(false),
+  });
+  const output = printed.join("\n");
+  assert.ok(printed.some((line) => line.includes(longPath)), output);
+  const wrapped = commandLines(output);
+  assert.deepEqual(tokenize(joinContinuation(wrapped, "powershell"), "powershell"), tokenize(command, "powershell"));
+});
 
 test("renderComparison shares the installer notice and reports unavailable reasons", () => {
   const output = renderComparison({

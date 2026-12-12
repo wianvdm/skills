@@ -303,20 +303,22 @@ function resultLine(item, plan) {
   return { text: `error  ${item.name}  ${resultWord(item.status)}${suffix}`, tone: "error" };
 }
 
-function resultLines(result, plan, externalChanged) {
+function resultLines(result, plan, { externalChanged, columns }) {
   if (!result) return [{ text: renderResult(null).trimEnd(), tone: null }];
   const rows = (result.results ?? []).map((item) => resultLine(item, plan));
   const remainder = renderResult(
     { ...result, results: [] },
-    { includeExit: false, plan, externalChanged },
+    { includeExit: false, plan, externalChanged, columns },
   ).trimEnd();
   if (remainder === "No changes applied." && rows.length) return rows;
   return [...rows, ...remainder.split("\n")];
 }
 
+const SHELL_CONTINUATION = / (?:`|\\|\^)$/;
+
 function wrappedResultLine(line) {
-  if (typeof line === "string") return { text: line, tone: null, wrap: true };
-  return { ...line, wrap: true };
+  const wrapped = typeof line === "string" ? { text: line, tone: null } : line;
+  return { ...wrapped, wrap: true, command: SHELL_CONTINUATION.test(wrapped.text) };
 }
 
 function fileCounts(skill) {
@@ -573,7 +575,7 @@ export function createTuiPrompter({ stdin, stdout, env, signal, onInterrupt }) {
   }
 
   function showResult(result, plan = null, { externalChanged = false } = {}) {
-    const lines = resultLines(result, plan, externalChanged).map(wrappedResultLine);
+    const lines = resultLines(result, plan, { externalChanged, columns: stdout.columns ?? MIN_COLUMNS }).map(wrappedResultLine);
     const hasApplyResult = result && (result.results?.length > 0 || result.removed !== undefined);
     const outputHeader = hasApplyResult ? activityHeader("Done") : flowHeader(null);
     return terminal.print(lines, outputHeader);

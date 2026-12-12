@@ -78,24 +78,28 @@ function splitWideToken(token, width) {
   return pieces;
 }
 
-function spacedWords(text, width) {
+function spacedWords(text, width, splitToken) {
   const parts = text.split(/( +)/);
   const words = [];
   for (let index = 0; index < parts.length; index += 2) {
     const gap = index === 0 ? "" : parts[index - 1];
-    splitWideToken(parts[index], width).forEach((piece, pieceIndex) => {
+    splitToken(parts[index], width).forEach((piece, pieceIndex) => {
       words.push({ gap: pieceIndex === 0 ? gap : " ", piece });
     });
   }
   return words;
 }
 
-function wrapText(text, width) {
+function wholeToken(token) {
+  return [token];
+}
+
+function wrapText(text, width, splitToken = splitWideToken) {
   const normalized = String(text).replace(/[^\S ]+/g, " ").trim();
   if (!normalized || width <= 0) return [];
   const lines = [];
   let current = "";
-  for (const { gap, piece } of spacedWords(normalized, width)) {
+  for (const { gap, piece } of spacedWords(normalized, width, splitToken)) {
     const candidate = current ? `${current}${gap}${piece}` : piece;
     if (visibleWidth(candidate) <= width) {
       current = candidate;
@@ -159,10 +163,47 @@ function footerLine(state, scrollHint, columns) {
   return { text: fitFooter(footerText(state, scrollHint), columns), tone: "dim" };
 }
 
-function pinFooter(upper, after, rows) {
+function terminalLineRows(line, columns) {
+  if (!line.noTruncate) return 1;
+  return Math.max(1, Math.ceil(visibleWidth(line.text) / Math.max(1, columns)));
+}
+
+function terminalRows(lines, columns, start = 0, end = lines.length) {
+  let count = 0;
+  for (let index = start; index < end; index += 1) count += terminalLineRows(lines[index], columns);
+  return count;
+}
+
+function firstLinesWithinRows(lines, available, columns) {
+  const visible = [];
+  let used = 0;
+  for (const line of lines) {
+    const height = terminalLineRows(line, columns);
+    if (used + height > available) break;
+    visible.push(line);
+    used += height;
+  }
+  return visible;
+}
+
+function lastLinesWithinRows(lines, available, columns) {
+  const visible = [];
+  let used = 0;
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    const height = terminalLineRows(lines[index], columns);
+    if (used + height > available) break;
+    visible.unshift(lines[index]);
+    used += height;
+  }
+  return visible;
+}
+
+function pinFooter(upper, after, rows, columns) {
   const room = Math.max(0, rows - after.length);
-  const padding = Array.from({ length: Math.max(0, room - upper.length) }, () => ({ text: "", tone: null }));
-  return [...upper.slice(0, room), ...padding, ...after].slice(0, rows);
+  const visible = firstLinesWithinRows(upper, room, columns);
+  const used = terminalRows(visible, columns);
+  const padding = Array.from({ length: Math.max(0, room - used) }, () => ({ text: "", tone: null }));
+  return [...visible, ...padding, ...after].slice(0, rows);
 }
 
 function footerText(state, scrollHint) {
@@ -293,15 +334,16 @@ function windowedOptionLines({ screen, state, columns, available, table }) {
   return lines;
 }
 
-function wrappedNoticeLine(line, columns) {
+function wrappedNoticeLine(line, columns, splitToken = wholeToken) {
+  if (line.command) return [{ ...line, noTruncate: true }];
   if (!line.text || visibleWidth(line.text) <= columns) return [line];
-  return wrapPayloadLine(line, columns).map((text) => ({ ...line, text, noTruncate: true }));
+  return wrapPayloadLine(line, columns, splitToken).map((text) => ({ ...line, text, noTruncate: true }));
 }
 
 function noticeLines(screen, columns) {
   const lines = screen.lines.map(contentLine);
   if (!screen.wrapLines) return lines;
-  return lines.flatMap((line) => wrappedNoticeLine(line, columns));
+  return lines.flatMap((line) => wrappedNoticeLine(line, columns, splitWideToken));
 }
 
 export function noticeLineCount(screen, columns) {
@@ -400,22 +442,35 @@ function commandBlocks(lines) {
   return blocks;
 }
 
-function pageEnd(blocks, start, roomAt) {
-  const limit = start + roomAt(start) - 1;
-  const split = blocks.find((block) => block.start > start && block.start < limit && block.end > limit);
-  if (!split) return limit;
-  return split.end - split.start <= roomAt(split.start) ? split.start : limit;
+function endWithinRows(lines, start, room, columns) {
+  let end = start;
+  let used = 0;
+  while (end < lines.length && used + terminalLineRows(lines[end], columns) <= room) {
+    used += terminalLineRows(lines[end], columns);
+    end += 1;
+  }
+  return end;
 }
 
-function payloadPages(lines, available) {
-  if (lines.length <= available || available <= 0) return [{ start: 0, end: lines.length }];
+function pageEnd(blocks, start, roomAt, lines, columns) {
+  const limit = endWithinRows(lines, start, roomAt(start) - 1, columns);
+  if (limit === start) return start + 1;
+  const split = blocks.find((block) => block.start > start && block.start < limit && block.end > limit);
+  if (!split) return limit;
+  const bottomMarkerRows = split.end === lines.length ? 0 : 1;
+  const blockRows = terminalRows(lines, columns, split.start, split.end);
+  return blockRows <= roomAt(split.start) - bottomMarkerRows ? split.start : limit;
+}
+
+function payloadPages(lines, available, columns) {
+  if (terminalRows(lines, columns) <= available || available <= 0) return [{ start: 0, end: lines.length }];
   if (available < 3) return Array.from({ length: lines.length - available + 1 }, (_, start) => ({ start, end: start + available }));
   const blocks = commandBlocks(lines);
   const roomAt = (start) => available - (start > 0 ? 1 : 0);
   const pages = [];
   let start = 0;
-  while (lines.length - start > roomAt(start)) {
-    const end = pageEnd(blocks, start, roomAt);
+  while (terminalRows(lines, columns, start) > roomAt(start)) {
+    const end = pageEnd(blocks, start, roomAt, lines, columns);
     pages.push({ start, end });
     start = end;
   }
@@ -423,10 +478,10 @@ function payloadPages(lines, available) {
   return pages;
 }
 
-function payloadWindow(lines, available, pageIndex) {
-  if (lines.length <= available) return lines;
+function payloadWindow(lines, available, pageIndex, columns) {
+  if (terminalRows(lines, columns) <= available) return lines;
   if (available <= 0) return [];
-  const pages = payloadPages(lines, available);
+  const pages = payloadPages(lines, available, columns);
   const { start, end } = pages[Math.min(Math.max(0, pageIndex), pages.length - 1)];
   if (available < 3) return lines.slice(start, end);
   return [
@@ -436,12 +491,12 @@ function payloadWindow(lines, available, pageIndex) {
   ];
 }
 
-function wrapPayloadLine(line, columns) {
-  if (line.command) return splitWideToken(line.text, Math.max(1, columns));
+function wrapPayloadLine(line, columns, splitToken = wholeToken) {
+  if (line.command) return [line.text];
   const marker = line.text.match(LINE_MARKER)[0];
   const hanging = " ".repeat(visibleWidth(marker));
   const width = Math.max(1, columns - visibleWidth(marker));
-  return wrapText(line.text.slice(marker.length), width)
+  return wrapText(line.text.slice(marker.length), width, splitToken)
     .map((text, index) => `${index === 0 ? marker : hanging}${text}`);
 }
 
@@ -462,7 +517,7 @@ function scrollPayloadLayout({ header, state, deferredLines, columns, rows }) {
   const fullBody = optionLines({ screen: state.screen, state, columns, available: rows });
   const availablePayload = Math.max(0, rows - heading.length - title.length - deferred.length - fullBody.length - after.length - 1);
   const payload = wrappedPayload(state.screen, columns);
-  const maxStart = payloadPages(payload, availablePayload).length - 1;
+  const maxStart = payloadPages(payload, availablePayload, columns).length - 1;
   after.push(footerLine({ ...state, payloadOverflows: maxStart > 0 }, "", columns));
   return { heading, title, deferred, after, fullBody, availablePayload, payload, maxStart };
 }
@@ -477,9 +532,9 @@ export function renderFrame({ header, state, deferredLines = [], columns, rows, 
   if (state.screen.scrollPayload) {
     const layout = scrollPayloadLayout({ header, state, deferredLines, columns, rows });
     if (layout.availablePayload > 0) {
-      const visiblePayload = payloadWindow(layout.payload, layout.availablePayload, state.payloadCursor);
+      const visiblePayload = payloadWindow(layout.payload, layout.availablePayload, state.payloadCursor, columns);
       const upper = [...layout.heading, ...layout.deferred, ...layout.title, ...visiblePayload, ...layout.fullBody];
-      return pinFooter(upper, layout.after, rows).map((line) => styledLine(line, columns, palette));
+      return pinFooter(upper, layout.after, rows, columns).map((line) => styledLine(line, columns, palette));
     }
   }
   const heading = headerLines(header, columns);
@@ -500,16 +555,16 @@ export function renderFrame({ header, state, deferredLines = [], columns, rows, 
     ? optionLines({ screen: state.screen, state, columns, available })
     : staticBody(state, available, columns);
   const upper = [...heading, ...extras.deferred, ...title, ...extras.payload, ...body];
-  return pinFooter(upper, after, rows).map((line) => styledLine(line, columns, palette));
+  return pinFooter(upper, after, rows, columns).map((line) => styledLine(line, columns, palette));
 }
 
 export function renderOutput({ header, lines, columns, rows, palette }) {
   const heading = headerLines(header, columns);
   const available = Math.max(0, rows - heading.length);
   const body = lines.map(contentLine)
-    .flatMap((line) => line.wrap ? wrappedNoticeLine(line, columns) : [line])
-    .slice(-available);
-  return [...heading, ...body].slice(0, rows).map((line) => styledLine(line, columns, palette));
+    .flatMap((line) => line.wrap ? wrappedNoticeLine(line, columns) : [line]);
+  const visible = lastLinesWithinRows(body, available, columns);
+  return [...heading, ...visible].slice(0, rows).map((line) => styledLine(line, columns, palette));
 }
 
 function tableWidths(columns, cells) {

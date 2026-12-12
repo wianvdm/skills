@@ -3,9 +3,10 @@ import assert from "node:assert/strict";
 import { PassThrough } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
 
-import { joinContinuation, renderCommand, tokenize } from "./shell-command.mjs";
+import { joinContinuation, renderCommand, tokenize, wrapCommand } from "./shell-command.mjs";
 import { BACK, createTuiPrompter, TuiInterruptError } from "./tui-prompter.mjs";
 import { INPUT_SETTLE_MS } from "./tui/terminal.mjs";
+import { visibleWidth } from "./tui/render.mjs";
 
 const SETTLE_MS = INPUT_SETTLE_MS + 25;
 
@@ -803,6 +804,36 @@ test("P5 setup lists Run and Undo before the sandbox environment lines", async (
   await press(stdin, "\x1b[B");
   await press(stdin, "\r");
   assert.equal(await answer, "skip");
+});
+
+test("TUI results wrap commands at token boundaries and soft-wrap long paths", async (t) => {
+  const longPath = String.raw`C:\Users\Wian\AppData\Local\Temp\installer-e2e-long\orchestrate-state`;
+  const command = `claude mcp add --scope user orchestrate -- node '${longPath}' --harness claude-code`;
+  for (const shell of ["powershell", "posix"]) {
+    for (const columns of [40, 60]) {
+      await t.test(`${shell} at ${columns} columns`, async (t) => {
+        const { stdout, prompter, text } = fixture(t);
+        stdout.columns = columns;
+        stdout.rows = 24;
+        await prompter.showResult({
+          results: [],
+          setup: { alpha: { external: [{
+            id: "register", status: "skipped", detail: "register fixture",
+            commands: [{ shell, text: command }], undo: [], env: {},
+          }] } },
+          exit: 1,
+        });
+        const output = latestFrame(text);
+        const lines = output.split("\n");
+        const labelIndex = lines.indexOf("  run:");
+        assert.notEqual(labelIndex, -1, output);
+        const actual = lines.slice(labelIndex + 1);
+        assert.deepEqual(actual, wrapCommand(command, { width: columns - 1, shell }), output);
+        assert.equal(joinContinuation(actual, shell), command);
+        assert.ok(actual.some((line) => line.includes(longPath) && visibleWidth(line) > columns), output);
+      });
+    }
+  }
 });
 
 test("P6 Done screen wraps Next items at 60 columns and the exit summary stays unwrapped", async (t) => {

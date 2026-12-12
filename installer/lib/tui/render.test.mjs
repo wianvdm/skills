@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
+import { joinContinuation, wrapCommand } from "../shell-command.mjs";
 import { createPalette } from "./color.mjs";
 import { KEY } from "./keys.mjs";
 import { initialState, reduce } from "./reducer.mjs";
@@ -342,6 +343,23 @@ test("R1 a notice keeps its column gaps unless it opts into wrapping", () => {
   for (const line of VERSIONS_TABLE) assert.ok(fitting.includes(line), line);
 });
 
+test("a wrapped notice counts terminal rows and keeps its overflow marker", () => {
+  const longPath = `C:/tmp/${"x".repeat(183)}`;
+  const base = {
+    kind: "notice",
+    title: "Cannot continue",
+    lines: [longPath, ...Array.from({ length: 8 }, (_, index) => `detail ${index + 1}`)],
+    wrapLines: true,
+    back: false,
+  };
+  const screen = { ...base, scrollLineCount: noticeLineCount(base, 60) };
+  const lines = pinnedFrame(screen, initialState(screen), { columns: 60, rows: 12 });
+  assert.ok(lines.includes("... 5 more"), lines.join("\n"));
+  assert.ok(lines.includes("detail 3"), lines.join("\n"));
+  assert.ok(!lines.includes("detail 4"), lines.join("\n"));
+  assert.equal(screen.scrollLineCount, 12);
+});
+
 test("R2 a wrapped notice scrolls to its last wrapped line at small rows", () => {
   const lines = [
     { text: "! commit was not installed by this tool, so it cannot be removed here.", tone: "error" },
@@ -465,7 +483,27 @@ test("P7 an oversized Run block fills page one and paging reaches the last line"
   };
   const frames = scrollFrames(screen, { columns: 60, rows: 24 });
   assert.ok(frames[0].includes("run command part 1"), frames[0].join("\n"));
+  const marker = frames[0].findIndex((line) => /^\.\.\. \d+ more$/.test(line));
+  assert.ok(marker > 0, frames[0].join("\n"));
+  assert.match(frames[0][marker - 1], /^run command part \d+$/, frames[0].join("\n"));
   assert.ok(frames.at(-1).includes("powershell line 12"), frames.at(-1).join("\n"));
+});
+
+test("R1 pagination keeps a following command block only when it fits with both markers", () => {
+  const screen = {
+    ...setupScreen(),
+    lines: [
+      ...Array.from({ length: 5 }, (_, index) => `prefix ${index + 1}`),
+      "  Run:",
+      ...Array.from({ length: 8 }, (_, index) => ({ text: `run command part ${index + 1}`, command: true })),
+      ...Array.from({ length: 10 }, (_, index) => `tail ${index + 1}`),
+    ],
+  };
+  const frames = scrollFrames(screen, { columns: 60, rows: 17 });
+  const marker = frames[0].findIndex((line) => /^\.\.\. \d+ more$/.test(line));
+  assert.ok(marker > 0, frames[0].join("\n"));
+  assert.equal(frames[0][marker - 1], "run command part 3", frames[0].join("\n"));
+  assert.ok(frames.at(-1).includes("tail 10"), frames.at(-1).join("\n"));
 });
 
 test("P7 scrolling keeps the Undo block whole in one viewport and reaches the last line", () => {
@@ -487,6 +525,30 @@ test("P7 no viewport starts or ends inside the Run or Undo block", () => {
       if (present.length === 0) continue;
       assert.equal(present.length, label === "Run" ? 5 : 7, lines.join("\n"));
     }
+  }
+});
+
+test("RV1 R3 setup commands soft-wrap only an overlong token", () => {
+  const longPath = String.raw`C:\Users\Wian\AppData\Local\Temp\installer-e2e-long\orchestrate-state`;
+  const command = `claude mcp add --scope user orchestrate -- node '${longPath}' --harness claude-code`;
+  const columns = 40;
+  const wrapped = wrapCommand(command, { width: columns - 1, shell: "powershell" });
+  assert.ok(wrapped.some((line) => line.includes(longPath) && visibleWidth(line) > columns));
+  const screen = {
+    kind: "select",
+    title: "Setup",
+    prompt: "External setup is absent.",
+    lines: ["  Run:", ...wrapped.map((text) => ({ text, command: true }))],
+    options: [{ value: "skip", label: "Skip" }],
+    scrollPayload: true,
+    back: false,
+  };
+  const lines = frame(screen, initialState(screen), { columns, rows: 24 });
+  const actual = lines.slice(lines.indexOf("  Run:") + 1, lines.indexOf("> Skip"));
+  assert.deepEqual(actual, wrapped);
+  assert.equal(joinContinuation(actual, "powershell"), command);
+  for (const line of actual.filter((line) => !line.includes(longPath))) {
+    assert.ok(visibleWidth(line) <= columns, line);
   }
 });
 

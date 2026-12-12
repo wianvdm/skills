@@ -836,6 +836,28 @@ test("TUI results wrap commands at token boundaries and soft-wrap long paths", a
   }
 });
 
+test("TUI results soft-wrap overlong quoted paths on final run and undo rows", async (t) => {
+  const longPath = String.raw`C:\Program Files\Some Long Folder Name\With Spaces In It\mcp server.mjs`;
+  const command = `claude mcp add --scope user orchestrate -- node '${longPath}'`;
+  for (const shell of ["powershell", "posix"]) {
+    await t.test(`${shell} at 40 columns`, async (t) => {
+      const { stdout, prompter, text } = fixture(t);
+      stdout.columns = 40;
+      stdout.rows = 24;
+      await prompter.showResult({
+        results: [],
+        setup: { alpha: { external: [{
+          id: "register", status: "skipped", detail: "register fixture",
+          commands: [{ shell, text: command }], undo: [{ shell, text: command }], env: {},
+        }] } },
+        exit: 1,
+      });
+      const output = latestFrame(text);
+      assert.equal(output.split(`'${longPath}'`).length - 1, 2, output);
+    });
+  }
+});
+
 test("P6 Done screen wraps Next items at 60 columns and the exit summary stays unwrapped", async (t) => {
   const { stdout, prompter, text } = fixture(t);
   stdout.columns = 60;

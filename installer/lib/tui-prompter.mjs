@@ -315,10 +315,17 @@ function resultLines(result, plan, { externalChanged, columns }) {
 }
 
 const SHELL_CONTINUATION = / (?:`|\\|\^)$/;
+const COMMAND_LABEL = /^ {2}(?:run|undo):$/;
 
-function wrappedResultLine(line) {
-  const wrapped = typeof line === "string" ? { text: line, tone: null } : line;
-  return { ...wrapped, wrap: true, command: SHELL_CONTINUATION.test(wrapped.text) };
+function wrappedResultLines(lines) {
+  let commandBlock = false;
+  return lines.map((line) => {
+    const wrapped = typeof line === "string" ? { text: line, tone: null } : line;
+    const label = COMMAND_LABEL.test(wrapped.text);
+    const command = commandBlock && !label;
+    commandBlock = label || (commandBlock && SHELL_CONTINUATION.test(wrapped.text));
+    return { ...wrapped, wrap: true, command };
+  });
 }
 
 function fileCounts(skill) {
@@ -575,7 +582,7 @@ export function createTuiPrompter({ stdin, stdout, env, signal, onInterrupt }) {
   }
 
   function showResult(result, plan = null, { externalChanged = false } = {}) {
-    const lines = resultLines(result, plan, { externalChanged, columns: stdout.columns ?? MIN_COLUMNS }).map(wrappedResultLine);
+    const lines = wrappedResultLines(resultLines(result, plan, { externalChanged, columns: stdout.columns ?? MIN_COLUMNS }));
     const hasApplyResult = result && (result.results?.length > 0 || result.removed !== undefined);
     const outputHeader = hasApplyResult ? activityHeader("Done") : flowHeader(null);
     return terminal.print(lines, outputHeader);

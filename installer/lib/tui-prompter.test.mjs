@@ -127,6 +127,166 @@ test("decision options show consequences and escape returns BACK", async (t) => 
   assert.match(text(), /Replace local files with released files/);
 });
 
+const ORCHESTRATE_DIFFERING_FILES = [
+  "README.md",
+  "SKILL.md",
+  "adapters/t3.mjs",
+  "adapters/t3.test.mjs",
+  "evals/triggers.md",
+  "references/budget.md",
+  "references/failures.md",
+  "references/maintain.md",
+  "references/supervision.md",
+  "rules.md",
+  "scripts/budget.mjs",
+  "scripts/budget.test.mjs",
+  "scripts/core/cleanup.mjs",
+  "scripts/core/commands.mjs",
+  "scripts/core/estimates.mjs",
+  "scripts/core/estimates.test.mjs",
+  "scripts/core/history.mjs",
+  "scripts/core/history.test.mjs",
+  "scripts/core/leases.mjs",
+  "scripts/core/leases.test.mjs",
+  "scripts/core/levels.mjs",
+  "scripts/core/sessions.mjs",
+  "scripts/core/state.mjs",
+  "scripts/core/usage.mjs",
+  "scripts/docs.test.mjs",
+  "scripts/install.mjs",
+  "scripts/install.test.mjs",
+  "scripts/mcp/tools.mjs",
+  "scripts/mcp.mjs",
+  "scripts/mcp.test.mjs",
+  "scripts/resolve.mjs",
+  "scripts/resolve.test.mjs",
+  "scripts/sample.mjs",
+  "scripts/sample.test.mjs",
+  "scripts/supervise.mjs",
+  "scripts/supervise.test.mjs",
+  "scripts/test-support.mjs",
+];
+
+test("long adoption decisions page files without hiding explanations, options or consequences", async (t) => {
+  assert.equal(ORCHESTRATE_DIFFERING_FILES.length, 37);
+  for (const [columns, rows] of [[110, 32], [80, 24], [60, 24]]) {
+    await t.test(`${columns}x${rows}`, async (t) => {
+      const { stdin, stdout, prompter, text } = fixture(t);
+      stdout.columns = columns;
+      stdout.rows = rows;
+      prompter.setContext({ command: "install" });
+      const answer = prompter.choose("What should happen to your copy?", [
+        { value: "snapshot", label: "Save my copy, then install v1.3.0", consequence: "Your current files are kept in a saved copy." },
+        { value: "leave", label: "Leave it as it is (default)", consequence: "Nothing changes; orchestrate stays outside the install record." },
+        { value: "repeat", label: "Same answer for the remaining 2 skills", repeat: true },
+      ], {
+        initial: "leave",
+        title: "Decision 1 of 3 · orchestrate",
+        lines: [
+          "orchestrate is already in your skills folder, but this installer did not put it there.",
+          "37 files differ from the new version (v1.3.0):",
+          ...ORCHESTRATE_DIFFERING_FILES.map((file) => `  ~ ${file}`),
+        ],
+        repeatCount: 2,
+      });
+      await delay(SETTLE_MS);
+      const initial = lastFrame(text).replace(/\s+/g, " ");
+      for (const expected of [
+        "orchestrate is already in your skills folder, but this installer did not put it there.",
+        "37 files differ from the new version (v1.3.0):",
+        "Save my copy, then install v1.3.0",
+        "Your current files are kept in a saved copy.",
+        "Leave it as it is (default)",
+        "Nothing changes; orchestrate stays outside the install record.",
+        "Same answer for the remaining 2 skills",
+        "pgup/pgdn",
+        "esc back",
+        "? help",
+        "q quit",
+      ]) assert.ok(initial.includes(expected), `${columns}x${rows} missing: ${expected}\n${lastFrame(text)}`);
+      const lastFile = ORCHESTRATE_DIFFERING_FILES.at(-1);
+      for (let page = 0; page < 10 && !lastFrame(text).includes(lastFile); page += 1) await press(stdin, "\x1b[6~");
+      assert.ok(lastFrame(text).includes(lastFile), `${columns}x${rows} did not reach ${lastFile}\n${lastFrame(text)}`);
+      await press(stdin, "\x1b");
+      assert.equal(await answer, BACK);
+    });
+  }
+});
+
+test("short decisions window options around the focused repeat row", async (t) => {
+  const { stdin, stdout, prompter, text } = fixture(t);
+  stdout.columns = 60;
+  stdout.rows = 12;
+  prompter.setContext({ command: "restore" });
+  const answer = prompter.choose("What should happen to your current files?", [
+    {
+      value: "override",
+      label: "Restore the saved copy (my files are replaced)",
+      consequence: "The saved copy replaces your files. Your current files are kept as an old saved copy until pruned.",
+    },
+    {
+      value: "save-mine",
+      label: "Save my copy, then restore",
+      consequence: "Your current files are kept as a saved copy you can put back with Restore, then the saved copy is restored.",
+    },
+    {
+      value: "keep-mine",
+      label: "Keep my copy (skip this restore) (default)",
+      consequence: "Nothing changes. Your files stay and this restore is skipped.",
+    },
+    { value: "repeat", label: "Same answer for the remaining 4 skills", repeat: true },
+  ], {
+    initial: "repeat",
+    title: "Decision 1 of 5 · orchestrate",
+    lines: [
+      "Your files differ from the saved copy:",
+      ...ORCHESTRATE_DIFFERING_FILES.map((file) => `  ~ ${file}`),
+    ],
+    repeatCount: 4,
+  });
+  await delay(SETTLE_MS);
+  const initial = lastFrame(text);
+  await press(stdin, "\x1b");
+  assert.equal(await answer, BACK);
+  assert.match(initial, /> \[ \] Same answer for the remaining 4 skills/);
+});
+
+test("decision footer shows payload scrolling only when files overflow", async (t) => {
+  for (const fileCount of [2, 37]) {
+    await t.test(`${fileCount} files`, async (t) => {
+      const { stdin, stdout, prompter, text } = fixture(t);
+      stdout.columns = 60;
+      stdout.rows = 24;
+      prompter.setContext({ command: "install" });
+      const answer = prompter.choose("What should happen to your copy?", [
+        {
+          value: "snapshot",
+          label: "Save my copy, then install v1.3.0",
+          consequence: "Your copy is kept as a saved copy you can put back with Restore.",
+        },
+        {
+          value: "leave",
+          label: "Leave it as it is (default)",
+          consequence: "Nothing changes. orchestrate stays on disk, not tracked, and gets no updates.",
+        },
+      ], {
+        title: "Decision 1 of 3 · orchestrate",
+        lines: [
+          "orchestrate is already in your skills folder, but this installer did not put it there.",
+          `${fileCount} files differ from the new version (v1.3.0):`,
+          ...ORCHESTRATE_DIFFERING_FILES.slice(0, fileCount).map((file) => `  ~ ${file}`),
+        ],
+      });
+      await delay(SETTLE_MS);
+      const initial = lastFrame(text);
+      await press(stdin, "\x1b");
+      assert.equal(await answer, BACK);
+      const assertion = fileCount === 2 ? assert.doesNotMatch : assert.match;
+      assertion(initial, /pgup\/pgdn/);
+    });
+  }
+});
+
 function lastFrame(text) {
   return text().split("\x1b[H\x1b[2J").at(-1);
 }

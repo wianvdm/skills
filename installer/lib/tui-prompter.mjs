@@ -474,7 +474,10 @@ export function createTuiPrompter({ stdin, stdout, env, signal, onInterrupt }) {
   }
 
   function choose(question, options, settings = {}) {
-    return request({
+    const stepName = settings.stepName ?? "Decide";
+    const header = flowHeader(stepName);
+    const scrollPayload = Boolean(settings.lines?.length);
+    const screen = {
       kind: "select",
       title: settings.title ?? settings.stepName ?? "Decisions",
       prompt: question,
@@ -484,10 +487,19 @@ export function createTuiPrompter({ stdin, stdout, env, signal, onInterrupt }) {
       repeatOffer: Boolean(settings.repeatCount),
       initialRepeat: settings.initialRepeat,
       showAllDetails: Boolean(settings.title),
+      scrollPayload,
       footer: settings.title
-        ? `up/down move · enter choose${settings.repeatCount ? " · space toggle" : ""} · esc back${HELP_HINT} · q quit`
+        ? ({ payloadOverflows }) => `up/down move · enter choose${settings.repeatCount ? " · space toggle" : ""}${payloadOverflows ? " · pgup/pgdn scroll" : ""} · esc back${HELP_HINT} · q quit`
         : undefined,
-    }, settings.stepName ?? "Decide");
+    };
+    const payloadMaxStart = (deferredLines) => payloadScrollMetrics({
+      screen,
+      header,
+      deferredLines,
+      columns: stdout.columns ?? MIN_COLUMNS,
+      rows: stdout.rows ?? MIN_ROWS,
+    }).maxStart;
+    return request({ ...screen, payloadMaxStart }, stepName, header);
   }
 
   function reviewPlan(plan) {

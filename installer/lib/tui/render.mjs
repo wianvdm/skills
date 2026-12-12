@@ -167,6 +167,7 @@ function pinFooter(upper, after, rows) {
 
 function footerText(state, scrollHint) {
   const { screen } = state;
+  if (typeof screen.footer === "function") return screen.footer({ payloadOverflows: Boolean(state.payloadOverflows) });
   if (screen.footer) return screen.footer;
   if (screen.kind === "checkbox") {
     return `up/down move · space toggle · a all/none · enter continue${screen.back === false ? "" : " · esc back"}${HELP_HINT} · q quit`;
@@ -456,24 +457,28 @@ function scrollPayloadLayout({ header, state, deferredLines, columns, rows }) {
   const deferred = deferredLines.map(contentLine);
   const after = [];
   if (state.error) after.push({ text: state.error, tone: "error" });
-  after.push(footerLine(state, "", columns));
   const fullBody = optionLines({ screen: state.screen, state, columns, available: rows });
-  const availablePayload = Math.max(0, rows - heading.length - title.length - deferred.length - fullBody.length - after.length);
-  return { heading, title, deferred, after, fullBody, availablePayload, payload: wrappedPayload(state.screen, columns) };
+  const availablePayload = Math.max(0, rows - heading.length - title.length - deferred.length - fullBody.length - after.length - 1);
+  const payload = wrappedPayload(state.screen, columns);
+  const maxStart = payloadPages(payload, availablePayload).length - 1;
+  after.push(footerLine({ ...state, payloadOverflows: maxStart > 0 }, "", columns));
+  return { heading, title, deferred, after, fullBody, availablePayload, payload, maxStart };
 }
 
 export function payloadScrollMetrics({ screen, header, deferredLines = [], columns, rows }) {
   const state = { screen, cursor: 0, checked: [], applyToRemaining: false, error: null };
-  const { payload, availablePayload } = scrollPayloadLayout({ header, state, deferredLines, columns, rows });
-  return { maxStart: payloadPages(payload, availablePayload).length - 1 };
+  const { maxStart } = scrollPayloadLayout({ header, state, deferredLines, columns, rows });
+  return { maxStart };
 }
 
 export function renderFrame({ header, state, deferredLines = [], columns, rows, palette }) {
   if (state.screen.scrollPayload) {
     const layout = scrollPayloadLayout({ header, state, deferredLines, columns, rows });
-    const visiblePayload = payloadWindow(layout.payload, layout.availablePayload, state.payloadCursor);
-    const upper = [...layout.heading, ...layout.deferred, ...layout.title, ...visiblePayload, ...layout.fullBody];
-    return pinFooter(upper, layout.after, rows).map((line) => styledLine(line, columns, palette));
+    if (layout.availablePayload > 0) {
+      const visiblePayload = payloadWindow(layout.payload, layout.availablePayload, state.payloadCursor);
+      const upper = [...layout.heading, ...layout.deferred, ...layout.title, ...visiblePayload, ...layout.fullBody];
+      return pinFooter(upper, layout.after, rows).map((line) => styledLine(line, columns, palette));
+    }
   }
   const heading = headerLines(header, columns);
   const title = titleLines(state, columns);

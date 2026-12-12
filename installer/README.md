@@ -93,7 +93,7 @@ Keys:
 - Space: toggle a skill; `a`: select all or none.
 - Enter: continue; `d`: toggle plan detail.
 - `y` / `n`: apply or cancel; Esc: back to the plan.
-- PgUp/PgDn: scroll setup commands; up/down still move through setup options.
+- PgUp/PgDn: scroll setup commands and decision file lists; up/down still move through the options.
 - Esc: go back one step, earlier answers kept.
 - `?`: help.
 - Esc / q / Ctrl-C while Check or Update shows `Checking ... for new versions...`: stop the remote work and exit 130, nothing written.

@@ -29,7 +29,6 @@ const PRESET = "preset";
 const TRIVIAL_PATHS = ["UNIT", "RECON,UNIT", "UNIT,RUNNER", "RECON,UNIT,RUNNER"];
 const TRIVIAL_LEDGERS = ["keep", "skip"];
 const PACE_ACTIONS = ["ask", "fallback", "wait", "force"];
-const RETIRED_SETTINGS = new Set(["reserve_percent", "pace_reserve_gap"]);
 const DEFAULT_MODEL_TIER = 3;
 const PERCENT_CEILING = 100;
 const NUMBER_PATTERN = /^\d+(\.\d+)?$/;
@@ -107,11 +106,10 @@ function readSettingRows(rows, scope) {
   const values = {};
   const seen = new Set();
   const problems = [];
-  const warnings = [];
   for (const [key, text = ""] of rows) {
     const spec = SETTING_SPECS[key];
     const where = `SETTINGS row "${key}"`;
-    if (!spec && !RETIRED_SETTINGS.has(key)) {
+    if (!spec) {
       problems.push(`${where}: unknown setting`);
       continue;
     }
@@ -120,10 +118,6 @@ function readSettingRows(rows, scope) {
       continue;
     }
     seen.add(key);
-    if (RETIRED_SETTINGS.has(key)) {
-      warnings.push(`${where}: retired; ignored`);
-      continue;
-    }
     if (scope === PRESET && spec.scope === MACHINE) {
       problems.push(`${where}: machine-wide, set it in ${REGISTRY_FILE}`);
       continue;
@@ -140,7 +134,7 @@ function readSettingRows(rows, scope) {
     }
     values[key] = value;
   }
-  return { values, problems, warnings };
+  return { values, problems };
 }
 
 function machineRuleProblems(settings) {
@@ -148,11 +142,11 @@ function machineRuleProblems(settings) {
 }
 
 function loadRegistrySettings(rows) {
-  const { values, problems, warnings } = readSettingRows(rows, MACHINE);
+  const { values, problems } = readSettingRows(rows, MACHINE);
   const settings = { ...DEFAULT_SETTINGS, ...values };
   const all = problems.length ? problems : machineRuleProblems(settings);
   if (all.length) throw new Error(all.map((problem) => `${REGISTRY_FILE}: ${problem}`).join("\n"));
-  return { settings, explicitSettings: values, warnings: warnings.map((warning) => `${REGISTRY_FILE}: ${warning}`) };
+  return { settings, explicitSettings: values };
 }
 
 function presetsDir() {
@@ -464,8 +458,8 @@ export function loadRegistry() {
   const modelWindows = tables["MODEL WINDOWS"].map((row) => parseModelWindowRow(row, ids));
   const seen = new Set();
   const costs = tables.COSTS.map((row, index) => parseCostRow({ row, line: tables._lines.COSTS[index] }, { pools, modelWindows, seen }));
-  const { settings, explicitSettings, warnings } = loadRegistrySettings(tables.SETTINGS);
-  return { pools, modelWindows, costs, settings, explicitSettings, warnings };
+  const { settings, explicitSettings } = loadRegistrySettings(tables.SETTINGS);
+  return { pools, modelWindows, costs, settings, explicitSettings };
 }
 
 function parsePoolRow([pool, capText, usageText, notes]) {
@@ -495,7 +489,6 @@ export function loadBasePreset() {
     models: [],
     settings: presetSettingsOf({ ...DEFAULT_SETTINGS, ...registry.settings }),
     pace_ahead_source: "default",
-    warnings: [],
     routes: {},
   };
 }
@@ -512,7 +505,7 @@ export function loadPreset(name) {
   } catch (error) {
     throw new Error(`Preset "${canonicalName}" is invalid:\n  ${error.message}`);
   }
-  const { values: overrides, problems: settingProblems, warnings: settingWarnings } = readSettingRows(tables.SETTINGS, PRESET);
+  const { values: overrides, problems: settingProblems } = readSettingRows(tables.SETTINGS, PRESET);
   const problems = [...validatePreset(tables, registry), ...settingProblems];
   if (problems.length) throw new Error(`Preset "${canonicalName}" is invalid:\n  ${problems.join("\n  ")}`);
   const aheadIndex = tables._headers.POOLS.indexOf("Ahead");
@@ -538,7 +531,6 @@ export function loadPreset(name) {
     })),
     settings: presetSettingsOf({ ...registry.settings, ...overrides }),
     pace_ahead_source: paceAheadSource,
-    warnings: [...registry.warnings, ...settingWarnings.map((warning) => `${canonicalName}${PRESET_EXTENSION}: ${warning}`)],
     routes: Object.fromEntries(tables.ROUTES.map(([role, order]) => [role.replace(/^\[|\]$/g, ""), order.split(",").map((alias) => alias.trim())])),
   };
 }

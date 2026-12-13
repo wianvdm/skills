@@ -95,22 +95,16 @@ function ceilingOf(preset, pool) {
   return preset.pools.find((row) => row.pool === pool)?.level ?? null;
 }
 
-function loadPresetWithWarnings(context, name) {
-  const preset = loadPreset(name);
-  for (const warning of preset.warnings ?? []) warn(context, warning);
-  return preset;
-}
-
 function loadCurrentSessionPreset(context, session) {
   if (session.preset === "base") {
     warn(context, BASE_WARNING);
     return loadBasePreset();
   }
   if (!listPresets().includes(session.preset)) throw resumeAsk(session);
-  return loadPresetWithWarnings(context, session.preset);
+  return loadPreset(session.preset);
 }
 
-function presetFromSnapshot(context, snapshot, warnings = []) {
+function presetFromSnapshot(context, snapshot) {
   if (snapshot.preset === "base") warn(context, BASE_WARNING);
   return {
     name: snapshot.preset,
@@ -119,7 +113,6 @@ function presetFromSnapshot(context, snapshot, warnings = []) {
     models: snapshot.models ?? [],
     settings: snapshot.settings,
     pace_ahead_source: snapshot.pace_ahead_source ?? "default",
-    warnings,
     routes: snapshot.routes ?? {},
   };
 }
@@ -142,7 +135,7 @@ function loadSessionPreset(context, session) {
   if (session.preset_hash === KEEP_ORIGINAL_HASH) return presetFromSnapshot(context, session.snapshot);
   const current = loadCurrentSessionPreset(context, session);
   if (session.preset_hash !== presetHash(current)) throw resumeAsk(session);
-  return presetFromSnapshot(context, session.snapshot, current.warnings ?? []);
+  return presetFromSnapshot(context, session.snapshot);
 }
 
 async function openSession(context, sessionId) {
@@ -154,7 +147,7 @@ async function openSession(context, sessionId) {
 
 async function openPreset(context, presetName) {
   if (!listPresets().includes(presetName)) throw new Error(`unknown preset ${presetName}`);
-  const preset = loadPresetWithWarnings(context, presetName);
+  const preset = loadPreset(presetName);
   await loadUsage(context, preset.pools.map(({ pool }) => pool));
   return { session: null, preset };
 }
@@ -224,7 +217,7 @@ async function describeSession(context, session, preset, sources) {
   const state = { session, preset };
   await loadUsage(context, preset.pools.map(({ pool }) => pool));
   const firstLine = `orchestrate: preset ${preset.name} (${sources.preset}), mode ${session.mode} (${sources.mode}), session ${session.id}`;
-  const models = modelsLine(session.snapshot?.discovery?.resolutions ?? []);
+  const models = modelsLine(session.snapshot.discovery?.resolutions ?? []);
   const header = models ? `${firstLine}\n${models}` : firstLine;
   return {
     session: session.id,
@@ -284,10 +277,8 @@ export async function sessionStart(context, input) {
   if (named.name !== "base" && !listPresets().includes(named.name)) {
     throw new Ask(`detect.json maps to "${named.name}", but presets/${named.name}.md does not exist. Pick a preset.`, listPresets());
   }
-  const sessionStub = { preset: named.name };
-  const current = loadCurrentSessionPreset(context, sessionStub);
   const snapshot = await snapshotWithDiscovery(context, named.name, named.source);
-  const preset = presetFromSnapshot(context, snapshot, current.warnings);
+  const preset = presetFromSnapshot(context, snapshot);
   const harness = detectHarness({ env: process.env, adapters: loadAdapters(SKILL_DIR) }).surface;
   const thread = harness.session.keyEnv ? process.env[harness.session.keyEnv] || null : null;
   const identity = { id: harness.id, ...(thread ? { key: thread } : {}), host_thread: thread };
@@ -1141,7 +1132,7 @@ export function sessionPresetName(sessionId, contextOptions = {}) {
 // ---- targets and overrides ----
 
 function knownModelKeys(context, preset) {
-  const presets = preset ? [preset] : listPresets().map((name) => loadPresetWithWarnings(context, name));
+  const presets = preset ? [preset] : listPresets().map((name) => loadPreset(name));
   const fromPreset = presets.flatMap((entry) => entry.models).map((row) => modelKey(row.pool, row.model));
   const fromWindows = registryOf(context).modelWindows.map((row) => modelKey(row.pool, row.model));
   return [...new Set([...fromPreset, ...fromWindows])];
@@ -1447,7 +1438,7 @@ function loadListedPreset(context, name, cache) {
     warn(context, `listed session preset ${name} is unknown; skipping its settings and levels`);
   } else {
     try {
-      preset = loadPresetWithWarnings(context, name);
+      preset = loadPreset(name);
     } catch (error) {
       warn(context, `listed session preset ${name} cannot be loaded; skipping its settings and levels: ${error.message}`);
     }

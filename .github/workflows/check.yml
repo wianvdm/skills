@@ -1,0 +1,43 @@
+name: check
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        node: [22, 24]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Skill version bumps
+        if: github.event_name == 'pull_request' && matrix.os == 'ubuntu-latest' && matrix.node == 22
+        run: node installer/version-check.mjs --base "origin/${{ github.base_ref }}"
+      - name: Installer tests
+        run: node --test "installer/**/*.test.mjs"
+      - name: Skill tests
+        run: |
+          for dir in skills/*/; do
+            if [ -n "$(find "$dir" -name '*.test.mjs' -print -quit)" ]; then
+              node --test "${dir}**/*.test.mjs"
+            fi
+          done
+      - name: Skill checks
+        run: |
+          for dir in skills/*/; do
+            node skills/skill/scripts/check.mjs "${dir%/}"
+          done
+      - name: Repo check
+        run: node installer/repo-check.mjs

@@ -704,8 +704,8 @@ test("R11 N1: cleanup and acquire racers preserve every granted lease and the ca
 
 test("R10 F5: a temporary file that vanishes before the stat is skipped silently", () => {
   const env = fresh();
-  mkdirSync(env.stateDir, { recursive: true });
-  const tmp = join(env.stateDir, "gone.123.tmp");
+  const tmp = join(env.stateDir, "sessions", "gone.123.tmp");
+  mkdirSync(dirname(tmp), { recursive: true });
   writeFileSync(tmp, "{}", "utf8");
   utimesSync(tmp, new Date(LONG_AGO_MS), new Date(LONG_AGO_MS));
   const context = createContext();
@@ -809,7 +809,7 @@ test("R13 M3: busy deletes of expired non-lease state warn and name every file",
     join(env.stateDir, "trips", "main.json"),
     join(env.stateDir, "approvals", "main.json"),
     join(env.stateDir, "sessions", "old.json"),
-    join(env.stateDir, "old.123.tmp"),
+    join(env.stateDir, "sessions", "old.123.tmp"),
   ];
   for (const path of paths) mkdirSync(dirname(path), { recursive: true });
   writeFileSync(paths[0], JSON.stringify({ schema: 1, expires_at: EXPIRED_AT }), "utf8");

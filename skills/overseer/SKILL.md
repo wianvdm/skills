@@ -7,9 +7,9 @@ hooks:
     - matcher: "Edit|Write|NotebookEdit|Bash|PowerShell|Agent|Task"
       hooks:
         - type: command
-          command: 'node "$HOME/.claude/skills/overseer/hooks/guard.mjs" || node "${CLAUDE_PROJECT_DIR}/.claude/skills/overseer/hooks/guard.mjs"'
+          command: 'node "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills/overseer/hooks/guard.mjs" || node "${CLAUDE_PROJECT_DIR}/.claude/skills/overseer/hooks/guard.mjs"'
 metadata:
-  version: "v1.0.0"
+  version: "v1.0.2"
 ---
 
 # Overseer

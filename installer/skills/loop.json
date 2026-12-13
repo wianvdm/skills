@@ -1,0 +1,22 @@
+{
+  "schema": 2,
+  "protected": ["presets/**"],
+  "keep": [],
+  "requires": [
+    { "kind": "command", "name": "git", "hint": "https://git-scm.com/downloads" }
+  ],
+  "companions": ["orchestrate"],
+  "replaces": [],
+  "externalState": [],
+  "busy": [
+    {
+      "id": "running-loop",
+      "kind": "json-glob",
+      "root": "repo",
+      "glob": ".artifacts/*/loop/state.json",
+      "match": { "field": "status", "equals": ["running"] },
+      "message": "A loop is running in this repository"
+    }
+  ],
+  "steps": []
+}

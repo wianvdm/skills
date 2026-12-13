@@ -1769,7 +1769,7 @@ test("CB1 C2: unbound start and attach version refusals name their next call", a
 
 test("R34-1: start and attach end the previously bound session's heartbeat", async () => {
   const fixture = createFixtureEnv("mcp-r34-rebind-");
-  const server = spawnMcp(fixture, { env: { ORCHESTRATE_HEARTBEAT_MS: "40" } });
+  const server = spawnMcp(fixture, { env: { ORCHESTRATE_HEARTBEAT_MS: "60000" } });
   try {
     await server.initialize();
     const firstStart = await server.callTool("session", { op: "start" });

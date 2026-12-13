@@ -58,6 +58,7 @@ export function requireSession(context, id) {
 }
 
 export function createSession(context, { preset, mode, snapshot, harness }) {
+  if (!snapshot) throw new Error("createSession requires a snapshot");
   const at = toIso(context.now);
   const session = {
     id: randomBytes(SESSION_ID_BYTES).toString("hex"),
@@ -68,7 +69,8 @@ export function createSession(context, { preset, mode, snapshot, harness }) {
     overrides: {},
     paused: null,
     ...(harness ? { harness } : {}),
-    ...(snapshot ? { snapshot, preset_hash: snapshot.hash } : {}),
+    snapshot,
+    preset_hash: snapshot.hash,
   };
   writeStateFile(sessionPath(context, session.id), session);
   return session;

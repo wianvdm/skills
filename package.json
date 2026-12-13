@@ -1,0 +1,19 @@
+{
+  "name": "skills",
+  "version": "1.1.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "skills": "installer/install.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "files": [
+    "installer",
+    "skills"
+  ],
+  "scripts": {
+    "test": "node --test \"installer/**/*.test.mjs\""
+  }
+}

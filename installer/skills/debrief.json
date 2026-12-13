@@ -1,0 +1,15 @@
+{
+  "schema": 2,
+  "protected": ["presets/**"],
+  "keep": [],
+  "requires": [
+    { "kind": "node", "min": "18.0.0" },
+    { "kind": "command", "name": "az", "hint": "https://learn.microsoft.com/cli/azure/install-azure-cli" },
+    { "kind": "command", "name": "git", "hint": "https://git-scm.com/downloads" }
+  ],
+  "companions": [],
+  "replaces": [],
+  "externalState": [],
+  "busy": [],
+  "steps": []
+}

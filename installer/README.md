@@ -6,10 +6,10 @@ Guides: [Install](../docs/guides/install.md) · [Usage](../docs/guides/usage.md)
 
 ## First install
 
-Paste this one-line prompt into any agent:
+Paste this prompt into Claude Code:
 
 ```text
-Run `npx --yes github:wianvdm/skills status --json`, explain the result, ask me which skills to install and every decision through your question tool, then install my selections and `wian-skills-setup` together using the installer's flags.
+Install my Claude Code skills: download https://raw.githubusercontent.com/wianvdm/skills/main/AGENT-INSTALL.md to a new temp file with curl or Invoke-WebRequest, read that file in full and follow it step by step, asking me every decision through your question tool and before every --apply.
 ```
 
 Or run the TUI from PowerShell:

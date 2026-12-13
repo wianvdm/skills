@@ -10,13 +10,21 @@ The installer handles one target per run: `${CLAUDE_CONFIG_DIR:-~/.claude}/skill
 
 ## Path A: ask an agent
 
-Paste this one-line prompt into any agent:
+Paste this prompt into Claude Code:
 
 ```text
-Run `npx --yes github:wianvdm/skills status --json`, explain the result, ask me which skills to install and every decision through your question tool, then install my selections and `wian-skills-setup` together using the installer's flags.
+Install my Claude Code skills: download https://raw.githubusercontent.com/wianvdm/skills/main/AGENT-INSTALL.md to a new temp file with curl or Invoke-WebRequest, read that file in full and follow it step by step, asking me every decision through your question tool and before every --apply.
 ```
 
-The agent explains the plan and asks for your decisions before installing.
+The agent follows [AGENT-INSTALL.md](../../AGENT-INSTALL.md):
+
+1. Checks Node, npx, git, Claude Code and network, then runs `status --json` and explains what is installed, on disk but not tracked, and available.
+2. Backs up the skills folder with `tar`, copies `.claude.json`, and hashes your presets.
+3. Asks which skills to install, shows which existing copies differ, and asks whether to save each copy and install (`--adopt snapshot`) or leave it untouched.
+4. Shows the plan, applies it after your approval, and walks you through the orchestrate MCP registration.
+5. Verifies that presets are unchanged and hands off to `/wian-skills-setup`.
+
+An agent that cannot download the file can shallow-clone the repo into a temp folder and read the same file, or use Path B.
 
 ## Path B: run the installer
 

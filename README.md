@@ -10,22 +10,24 @@ Agent skills for Claude Code. The dependency-free installer requires Node 22+ an
 | `council` | Review, compare or iteratively refine an existing artifact independently. | v1.0.0 |
 | `debrief` | Explain a ticket, identify remaining work and assess readiness to start. | v1.2.0 |
 | `loop` | Repeat implementation or review cycles until a goal is complete. | v1.1.0 |
-| `orchestrate` | Delegate and fan work out across agents or models. | v1.2.1 |
+| `orchestrate` | Delegate and fan work out across agents or models. | v1.3.0 |
 | `overseer` | Run several tasks through separate orchestrators and track their outcomes. | v1.0.2 |
 | `pr-desc` | Draft, revise or publish a pull request description. | v1.1.0 |
 | `prototype` | Build disposable UI, logic, decision or design prototypes before implementation. | v1.0.0 |
 | `skill` | Create, review, revise or extend a skill. | v1.2.0 |
 | `standards` | Run a coding-standards pass over changes or named files. | v1.0.0 |
 | `voice` | Tighten comments, documentation and prose drafted in the current session. | v1.0.0 |
-| `wian-skills-setup` | Install, update, check, remove, restore, configure and sandbox these skills. | v1.0.3 |
+| `wian-skills-setup` | Install, update, check, remove, restore, configure and sandbox these skills. | v1.0.4 |
 
 ## Quick start
 
-**1. Ask an agent to install.** Paste this prompt into any agent:
+**1. Ask an agent to install.** Paste this prompt into Claude Code:
 
 ```text
-Run `npx --yes github:wianvdm/skills status --json`, explain the result, ask me which skills to install and every decision through your question tool, then install my selections and `wian-skills-setup` together using the installer's flags.
+Install my Claude Code skills: download https://raw.githubusercontent.com/wianvdm/skills/main/AGENT-INSTALL.md to a new temp file with curl or Invoke-WebRequest, read that file in full and follow it step by step, asking me every decision through your question tool and before every --apply.
 ```
+
+The agent follows [AGENT-INSTALL.md](AGENT-INSTALL.md): it backs up existing skills, asks what to install and what to do with copies already on disk, shows the plan, and installs only after you approve.
 
 **2. Run the installer yourself.** Open the interactive menu:
 
